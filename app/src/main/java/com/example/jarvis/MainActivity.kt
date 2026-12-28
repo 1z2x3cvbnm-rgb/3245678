@@ -205,6 +205,16 @@ fun JarvisScreen(
             speak(answer)
             return
         }
+        val offlineAnswer = OfflineAssistant(context).reply(text, prefs.getString("user_note", null))
+        if (offlineAnswer != null) {
+            if (offlineAnswer == "__CLEAR_MEMORY__") {
+                prefs.edit().remove("user_note").apply()
+            }
+            val answer = if (offlineAnswer == "__CLEAR_MEMORY__") "Локальную заметку удалил." else offlineAnswer
+            lines.add(ChatLine("JARVIS", answer))
+            speak(answer)
+            return
+        }
         scope.launch {
             busy = true
             try {
@@ -218,7 +228,8 @@ fun JarvisScreen(
                 lines.add(ChatLine("JARVIS", answer))
                 speak(answer)
             } catch (e: Exception) {
-                val message = "Не удалось связаться с сервером. Проверь подключение и адрес сервера."
+                val message = OfflineAssistant(context).reply(text, prefs.getString("user_note", null))
+                    ?: "Сейчас я работаю без подключения к ИИ-серверу. Могу выполнять локальные команды. Скажите «Что ты умеешь?», чтобы услышать список."
                 lines.add(ChatLine("JARVIS", message))
                 speak(message)
             } finally { busy = false }
