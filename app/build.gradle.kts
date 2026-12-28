@@ -16,6 +16,10 @@ android {
         versionCode = 1
         versionName = "1.0"
         buildConfigField("String", "BASE_URL", "\"http://10.0.2.2:3000\"")
+        externalNativeBuild {
+            cmake { arguments += listOf("-DANDROID_STL=c++_shared") }
+        }
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     compileOptions {
@@ -29,13 +33,6 @@ android {
 
     externalNativeBuild {
         cmake { path = file("src/main/cpp/CMakeLists.txt") }
-    }
-
-    defaultConfig {
-        externalNativeBuild {
-            cmake { arguments += listOf("-DANDROID_STL=c++_shared") }
-        }
-        ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     buildFeatures {
