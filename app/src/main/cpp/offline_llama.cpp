@@ -93,6 +93,7 @@ Java_com_example_jarvis_OfflineLlm_nativeGenerate(JNIEnv * env, jobject, jstring
     llama_sampler_chain_add(sampler, llama_sampler_init_top_p(0.9f, 1));
     llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
+    llama_memory_clear(llama_get_memory(g_context), true);
     llama_batch_ext * batch = llama_batch_ext_init(g_context);
     if (!batch) {
         llama_sampler_free(sampler);
