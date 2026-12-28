@@ -31,7 +31,15 @@ class JarvisWakeService : Service() {
         createChannel()
         startForeground(NOTIFICATION_ID, buildNotification("Ожидаю слово «Джарвис»"))
         if (SpeechRecognizer.isRecognitionAvailable(this)) {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+            recognizer = try {
+                if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+                    SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+                } else {
+                    SpeechRecognizer.createSpeechRecognizer(this)
+                }
+            } catch (_: Exception) {
+                SpeechRecognizer.createSpeechRecognizer(this)
+            }
             recognizer?.setRecognitionListener(listener)
             startRecognition()
         } else {
@@ -89,6 +97,7 @@ class JarvisWakeService : Service() {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         }
         try {
             recognizer?.startListening(intent)
