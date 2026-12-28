@@ -170,6 +170,32 @@ fun JarvisScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val prefs = remember { context.getSharedPreferences("jarvis_memory", 0) }
     val scope = rememberCoroutineScope()
+    val offlineLlm = remember { OfflineLlm(context) }
+    var modelReady by remember { mutableStateOf(offlineLlm.isModelDownloaded()) }
+    var downloadId by remember { mutableStateOf<Long?>(null) }
+    var modelMessage by remember { mutableStateOf("") }
+
+    LaunchedEffect(downloadId) {
+        val id = downloadId ?: return@LaunchedEffect
+        val manager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+        while (downloadId == id) {
+            val cursor = manager.query(android.app.DownloadManager.Query().setFilterById(id))
+            var status = -1
+            cursor?.use { if (it.moveToFirst()) status = it.getInt(it.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_STATUS)) }
+            when (status) {
+                android.app.DownloadManager.STATUS_SUCCESSFUL -> {
+                    modelReady = offlineLlm.isModelDownloaded()
+                    modelMessage = if (modelReady) "Офлайн-модель загружена. Интернет для диалога больше не нужен." else "Файл модели загружен не полностью."
+                    downloadId = null
+                }
+                android.app.DownloadManager.STATUS_FAILED -> {
+                    modelMessage = "Не удалось загрузить модель. Проверьте подключение и свободное место."
+                    downloadId = null
+                }
+            }
+            if (downloadId == id) delay(1500)
+        }
+    }
     var input by remember { mutableStateOf("") }
     var listening by remember { mutableStateOf(false) }
     var voiceMode by remember { mutableStateOf(false) }
@@ -218,7 +244,9 @@ fun JarvisScreen(
         scope.launch {
             busy = true
             try {
-                val answer = if (text.lowercase().startsWith("найди ") ||
+                val answer = if (offlineLlm.isModelDownloaded()) {
+                    offlineLlm.reply(text)
+                } else if (text.lowercase().startsWith("найди ") ||
                     text.lowercase().startsWith("поищи ") ||
                     text.lowercase().startsWith("поиск ")) {
                     JarvisApi.search(text.substringAfter(" ").trim())
@@ -287,6 +315,33 @@ fun JarvisScreen(
             Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
                 Text("J.A.R.V.I.S.", style = MaterialTheme.typography.headlineMedium, color = Color(0xFF71D5FF))
                 Text("Персональный голосовой помощник", color = Color.LightGray)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (modelReady) "Офлайн-ИИ: готов" else if (downloadId != null) "Загрузка модели…" else "Офлайн-ИИ: не установлен",
+                            color = if (modelReady) Color(0xFF75D69A) else Color.LightGray,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        if (modelMessage.isNotBlank()) Text(modelMessage, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (!modelReady) {
+                        OutlinedButton(
+                            onClick = {
+                                try {
+                                    downloadId = offlineLlm.downloadModel()
+                                    modelMessage = "Загрузка около 1,1 ГБ. Лучше использовать Wi-Fi."
+                                } catch (e: Exception) {
+                                    modelMessage = "Не удалось начать загрузку: " + (e.message ?: "ошибка")
+                                }
+                            },
+                            enabled = downloadId == null
+                        ) { Text("Скачать ИИ") }
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
                 val pulse = rememberInfiniteTransition(label = "jarvisPulse")
                 val glow by pulse.animateFloat(
