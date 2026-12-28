@@ -79,7 +79,7 @@ Java_com_example_jarvis_OfflineLlm_nativeGenerate(JNIEnv * env, jobject, jstring
 
     const int32_t needed = -llama_tokenize(g_vocab, prompt.c_str(),
         static_cast<int32_t>(prompt.size()), nullptr, 0, true, true);
-    if (needed <= 0 || needed > 1800) {
+    if (needed <= 0 || needed > 500) {
         return env->NewStringUTF("Запрос слишком длинный для локальной модели.");
     }
 
