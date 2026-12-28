@@ -23,11 +23,9 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK and NDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android native toolchain
         run: |
+          yes | sdkmanager --licenses
           sdkmanager "platforms;android-35" "cmake;3.31.6" "ndk;29.0.14206865"
           git clone --depth 1 https://github.com/ggml-org/llama.cpp.git app/src/main/cpp/llama.cpp
 
