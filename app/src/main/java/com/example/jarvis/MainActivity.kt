@@ -188,46 +188,6 @@ fun JarvisScreen(
     var busy by remember { mutableStateOf(false) }
     val lines = remember { mutableStateListOf(ChatLine("JARVIS", "Здравствуйте. Я Джарвис. Чем могу помочь?")) }
 
-    fun beginJarvisListening() {
-        listening = true
-        listen { recognized ->
-            val phrase = recognized.trim()
-            if (phrase.isNotBlank() && voiceMode) {
-                val lower = phrase.lowercase()
-                if (lower.contains("стоп прослушивание") || lower.contains("выключись джарвис")) {
-                    voiceMode = false
-                    wakeWordHeard = false
-                    listening = false
-                    val reply = "Режим голосовой активации выключен."
-                    lines.add(ChatLine("JARVIS", reply))
-                    speak(reply)
-                    return@listen
-                }
-                if (!wakeWordHeard) {
-                    val wakeIndex = lower.indexOf("джарвис")
-                    if (wakeIndex >= 0) {
-                        wakeWordHeard = true
-                        val command = (phrase.substring(0, wakeIndex) + phrase.substring(wakeIndex + "джарвис".length)).trim()
-                        if (command.isNotBlank()) addUser(command)
-                        else {
-                            val reply = "Слушаю вас."
-                            lines.add(ChatLine("JARVIS", reply))
-                            speak(reply)
-                        }
-                    }
-                } else {
-                    addUser(phrase)
-                }
-            } else if (!voiceMode && phrase.isNotBlank()) {
-                addUser(phrase)
-            }
-            scope.launch {
-                delay(900)
-                if (voiceMode) beginJarvisListening() else listening = false
-            }
-        }
-    }
-
     fun addUser(text: String) {
         if (text.isBlank()) return
         lines.add(ChatLine("Вы", text))
@@ -274,6 +234,48 @@ fun JarvisScreen(
             } finally { busy = false }
         }
     }
+
+
+    fun beginJarvisListening() {
+        listening = true
+        listen { recognized ->
+            val phrase = recognized.trim()
+            if (phrase.isNotBlank() && voiceMode) {
+                val lower = phrase.lowercase()
+                if (lower.contains("стоп прослушивание") || lower.contains("выключись джарвис")) {
+                    voiceMode = false
+                    wakeWordHeard = false
+                    listening = false
+                    val reply = "Режим голосовой активации выключен."
+                    lines.add(ChatLine("JARVIS", reply))
+                    speak(reply)
+                    return@listen
+                }
+                if (!wakeWordHeard) {
+                    val wakeIndex = lower.indexOf("джарвис")
+                    if (wakeIndex >= 0) {
+                        wakeWordHeard = true
+                        val command = (phrase.substring(0, wakeIndex) + phrase.substring(wakeIndex + "джарвис".length)).trim()
+                        if (command.isNotBlank()) addUser(command)
+                        else {
+                            val reply = "Слушаю вас."
+                            lines.add(ChatLine("JARVIS", reply))
+                            speak(reply)
+                        }
+                    }
+                } else {
+                    addUser(phrase)
+                }
+            } else if (!voiceMode && phrase.isNotBlank()) {
+                addUser(phrase)
+            }
+            scope.launch {
+                delay(900)
+                if (voiceMode) beginJarvisListening() else listening = false
+            }
+        }
+    }
+
 
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Color(0xFF55C7FF),
