@@ -27,8 +27,12 @@ jobs:
         uses: android-actions/setup-android@v3
       - name: Install Android native toolchain
         run: |
-          yes | sdkmanager --licenses
-          sdkmanager "platforms;android-35" "cmake;3.31.6" "ndk;29.0.14206865"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          yes | "$SDKMANAGER" --licenses
+          "$SDKMANAGER" "platforms;android-35" "cmake;3.31.6" "ndk;29.0.14206865"
           git clone --depth 1 https://github.com/ggml-org/llama.cpp.git app/src/main/cpp/llama.cpp
 
       - name: Set up Gradle 8.9
