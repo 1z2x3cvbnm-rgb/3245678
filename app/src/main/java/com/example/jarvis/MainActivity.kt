@@ -57,7 +57,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
         if (SpeechRecognizer.isRecognitionAvailable(this)) {
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
+            speechRecognizer = try {
+                if (android.os.Build.VERSION.SDK_INT >= 31 &&
+                    SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+                    SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+                } else {
+                    SpeechRecognizer.createSpeechRecognizer(this)
+                }
+            } catch (_: Exception) {
+                SpeechRecognizer.createSpeechRecognizer(this)
+            }
         }
         setContent { JarvisScreen(
             speak = { speak(it) },
@@ -116,6 +125,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         }
         recognizer.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {}
@@ -136,27 +146,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun executeCommand(raw: String): String? {
-        val command = raw.lowercase(Locale.getDefault())
-        val packageName = when {
-            "youtube" in command || "ютуб" in command -> "com.google.android.youtube"
-            "карты" in command || "maps" in command -> "com.google.android.apps.maps"
-            "настройки" in command -> "com.android.settings"
-            "камера" in command -> "com.android.camera2"
-            else -> null
-        }
-        if (packageName != null) {
-            val launch = packageManager.getLaunchIntentForPackage(packageName)
-            if (launch != null) {
-                startActivity(launch)
-                return "Открываю приложение."
-            }
-            return "Не удалось найти это приложение на устройстве."
-        }
-        if ("открой браузер" in command || "открой интернет" in command) {
-            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.google.com")))
-            return "Открываю браузер."
-        }
-        return null
+        return JarvisCommandEngine(this).execute(raw)
     }
 
     override fun onDestroy() {
