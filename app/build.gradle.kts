@@ -7,6 +7,7 @@ plugins {
 android {
     namespace = "com.example.jarvis"
     compileSdk = 35
+    ndkVersion = "29.0.14206865"
 
     defaultConfig {
         applicationId = "com.example.jarvis"
@@ -24,6 +25,17 @@ android {
 
     kotlinOptions {
         jvmTarget = "17"
+    }
+
+    externalNativeBuild {
+        cmake { path = file("src/main/cpp/CMakeLists.txt") }
+    }
+
+    defaultConfig {
+        externalNativeBuild {
+            cmake { arguments += listOf("-DANDROID_STL=c++_shared") }
+        }
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     buildFeatures {
