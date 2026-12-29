@@ -81,7 +81,16 @@ class GarusNeuralVoice(private val context: Context) {
                         destination.mkdirs()
                     } else {
                         destination.parentFile?.mkdirs()
-                        FileOutputStream(destination).use { output -> tar.copyTo(output) }
+                        FileOutputStream(destination).use { output ->
+                            val buffer = ByteArray(8192)
+                            var remaining = entry.size
+                            while (remaining > 0) {
+                                val count = tar.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                                if (count < 0) throw IllegalStateException("Архив голосовой модели повреждён.")
+                                output.write(buffer, 0, count)
+                                remaining -= count
+                            }
+                        }
                     }
                 }
             }
