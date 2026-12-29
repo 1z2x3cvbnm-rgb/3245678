@@ -466,8 +466,7 @@ fun JarvisScreen(
                     val lower = phrase.lowercase(Locale("ru", "RU"))
                         .replace("тени", "тень")
                         .replace("тэн", "тень")
-                        .replace("тен", "тень")
-
+            
                     if (lower.contains("стоп прослушивание") ||
                         lower.contains("выключись тень") ||
                         lower.contains("тень выключись")) {
