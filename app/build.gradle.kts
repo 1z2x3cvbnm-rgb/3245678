@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.jarvis"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.5.0"
+        versionCode = 11
+        versionName = "1.5.1"
         buildConfigField("String", "BASE_URL", "\"http://10.0.2.2:3000\"")
         externalNativeBuild {
             cmake { arguments += listOf("-DANDROID_STL=c++_shared") }
