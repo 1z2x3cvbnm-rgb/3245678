@@ -1,8 +1,12 @@
-name: Build JARVIS Android APK
+name: Build Garus Android APK — fully offline
 
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
+      - "feature/**"
+  pull_request:
     branches:
       - main
 
@@ -11,7 +15,7 @@ permissions:
 
 jobs:
   build:
-    name: Build debug APK
+    name: Build fully offline debug APK
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
@@ -33,6 +37,24 @@ jobs:
           "$SDKMANAGER" "platforms;android-35" "cmake;3.31.6" "ndk;29.0.14206865"
           git clone --depth 1 https://github.com/ggml-org/llama.cpp.git app/src/main/cpp/llama.cpp
 
+      - name: Bundle all offline AI and speech models
+        run: |
+          mkdir -p app/src/main/assets
+          curl --fail --location --retry 5 --retry-delay 2 \
+            https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip \
+            --output /tmp/vosk-model-small-ru-0.22.zip
+          unzip -q /tmp/vosk-model-small-ru-0.22.zip -d app/src/main/assets
+          test -s app/src/main/assets/vosk-model-small-ru-0.22/am/final.mdl
+          curl --fail --location --retry 5 --retry-delay 2 \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-dmitri-medium.tar.bz2 \
+            --output app/src/main/assets/garus-dmitri-voice.bin
+          test -s app/src/main/assets/garus-dmitri-voice.bin
+          curl --fail --location --retry 5 --retry-delay 2 \
+            https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf \
+            --output app/src/main/assets/Qwen3-1.7B-Q4_K_M.gguf
+          test "$(stat -c%s app/src/main/assets/Qwen3-1.7B-Q4_K_M.gguf)" -gt 1000000000
+          du -sh app/src/main/assets/*
+
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -41,10 +63,20 @@ jobs:
       - name: Build APK
         run: gradle --no-daemon --max-workers=2 assembleDebug
 
+      - name: Verify bundled models in APK
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          unzip -l "$APK" | grep -q "assets/Qwen3-1.7B-Q4_K_M.gguf"
+          unzip -l "$APK" | grep -q "assets/garus-dmitri-voice.bin"
+          unzip -l "$APK" | grep -q "assets/vosk-model-small-ru-0.22/am/final.mdl"
+          unzip -t "$APK" | tail -n 2
+          ls -lh "$APK"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: JARVIS-debug-APK
+          name: Garus-fully-offline-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14

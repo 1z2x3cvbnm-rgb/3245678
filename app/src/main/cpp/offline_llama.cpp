@@ -4,9 +4,10 @@
 #include <vector>
 #include <mutex>
 #include <algorithm>
+#include <thread>
 #include "llama.cpp/include/llama.h"
 
-#define LOG_TAG "JarvisOfflineLLM"
+#define LOG_TAG "GarusOfflineLLM"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
 static std::mutex g_mutex;
@@ -37,18 +38,21 @@ Java_com_example_jarvis_OfflineLlm_nativeLoad(JNIEnv * env, jobject, jstring pat
 
     auto model_params = llama_model_default_params();
     model_params.n_gpu_layers = 0;
+    // llama.cpp uses memory mapping by default; the legacy use_mmap/use_mlock
+    // fields were removed from llama_model_params in current releases.
     g_model = llama_model_load_from_file(file, model_params);
     env->ReleaseStringUTFChars(path, file);
 
     if (!g_model) {
-        LOGE("Unable to load GGUF model");
+        LOGE("Unable to load Qwen3 GGUF model");
         return JNI_FALSE;
     }
 
     auto context_params = llama_context_default_params();
-    context_params.n_ctx = 2048;
-    context_params.n_batch = 512;
-    context_params.n_ubatch = 512;
+    // Conservative context keeps the inference working set within the ~4 GB target budget.
+    context_params.n_ctx = 4096;
+    context_params.n_batch = 256;
+    context_params.n_ubatch = 128;
     g_context = llama_init_from_model(g_model, context_params);
     if (!g_context) {
         LOGE("Unable to create inference context");
@@ -56,7 +60,9 @@ Java_com_example_jarvis_OfflineLlm_nativeLoad(JNIEnv * env, jobject, jstring pat
         return JNI_FALSE;
     }
 
-    llama_set_n_threads(g_context, 4, 4);
+    const unsigned int detected = std::thread::hardware_concurrency();
+    const int cpu_threads = static_cast<int>(std::max(2u, std::min(6u, detected == 0 ? 6u : detected)));
+    llama_set_n_threads(g_context, cpu_threads, cpu_threads);
     g_vocab = llama_model_get_vocab(g_model);
     return JNI_TRUE;
 }
@@ -70,16 +76,37 @@ Java_com_example_jarvis_OfflineLlm_nativeGenerate(JNIEnv * env, jobject, jstring
 
     const char * raw = env->GetStringUTFChars(input, nullptr);
     if (!raw) return env->NewStringUTF("");
-    std::string prompt =
-        "<|im_start|>system\nТы Джарвис, полезный голосовой помощник. Отвечай по-русски, "
-        "ясно и по делу. Если не знаешь ответа, честно скажи об этом.<|im_end|>\n"
-        "<|im_start|>user\n" + std::string(raw) +
-        "<|im_end|>\n<|im_start|>assistant\n";
+    std::string user_input(raw);
     env->ReleaseStringUTFChars(input, raw);
+
+    const std::string deep_marker = " /think";
+    const std::string fast_marker = " /no_think";
+    bool deep_reasoning = false;
+    if (user_input.size() >= deep_marker.size() &&
+        user_input.compare(user_input.size() - deep_marker.size(), deep_marker.size(), deep_marker) == 0) {
+        deep_reasoning = true;
+        user_input.erase(user_input.size() - deep_marker.size());
+    } else if (user_input.size() >= fast_marker.size() &&
+        user_input.compare(user_input.size() - fast_marker.size(), fast_marker.size(), fast_marker) == 0) {
+        user_input.erase(user_input.size() - fast_marker.size());
+    }
+
+    const std::string system_prompt =
+        "Ты Гарус — персональный русскоязычный помощник пользователя. "
+        "Отвечай естественно, точно и доброжелательно. Используй историю диалога, помни имена "
+        "и факты из неё, не выдумывай выполненные действия, настройки или доступ к телефону. "
+        "Сначала дай прямой полезный ответ. Если задача требует текущих данных или доступа к "
+        "приложению, честно скажи о необходимости соответствующего инструмента. "
+        "Обычно отвечай 2-5 предложениями. Для обычных запросов не трать время на длинные рассуждения.";
+    std::string prompt =
+        "<|im_start|>system\n" + system_prompt + " " +
+        std::string(deep_reasoning ? "/think" : "/no_think") +
+        "<|im_end|>\n<|im_start|>user\n" + user_input +
+        "<|im_end|>\n<|im_start|>assistant\n";
 
     const int32_t needed = -llama_tokenize(g_vocab, prompt.c_str(),
         static_cast<int32_t>(prompt.size()), nullptr, 0, true, true);
-    if (needed <= 0 || needed > 500) {
+    if (needed <= 0 || needed > 900) {
         return env->NewStringUTF("Запрос слишком длинный для локальной модели.");
     }
 
@@ -90,7 +117,8 @@ Java_com_example_jarvis_OfflineLlm_nativeGenerate(JNIEnv * env, jobject, jstring
 
     llama_sampler * sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
     llama_sampler_chain_add(sampler, llama_sampler_init_temp(0.7f));
-    llama_sampler_chain_add(sampler, llama_sampler_init_top_p(0.9f, 1));
+    llama_sampler_chain_add(sampler, llama_sampler_init_top_k(20));
+    llama_sampler_chain_add(sampler, llama_sampler_init_top_p(0.8f, 1));
     llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
     llama_memory_clear(llama_get_memory(g_context), true);
@@ -121,7 +149,8 @@ Java_com_example_jarvis_OfflineLlm_nativeGenerate(JNIEnv * env, jobject, jstring
 
     std::string answer;
     int32_t position = token_count;
-    for (int i = 0; i < 192 && position < 2048; ++i) {
+    const int max_generation_tokens = deep_reasoning ? 80 : 40;
+    for (int i = 0; i < max_generation_tokens && position < 4096; ++i) {
         llama_token token = llama_sampler_sample(sampler, g_context, -1);
         if (llama_vocab_is_eog(g_vocab, token)) break;
 
@@ -141,7 +170,16 @@ Java_com_example_jarvis_OfflineLlm_nativeGenerate(JNIEnv * env, jobject, jstring
 
     llama_batch_ext_free(batch);
     llama_sampler_free(sampler);
-    if (answer.empty()) answer = "Не удалось сформировать ответ. Попробуйте переформулировать вопрос.";
+
+    // In Qwen3 thinking mode, never display or speak the private reasoning block.
+    const std::string think_end = "</think>";
+    const size_t think_end_pos = answer.rfind(think_end);
+    if (think_end_pos != std::string::npos) {
+        answer = answer.substr(think_end_pos + think_end.size());
+    } else if (answer.find("<think>") != std::string::npos) {
+        answer.clear(); // The model did not finish its reasoning block within the token budget.
+    }
+    if (answer.empty()) answer = "Не удалось завершить ответ. Попробуйте задать вопрос короче.";
     return env->NewStringUTF(answer.c_str());
 }
 
