@@ -44,7 +44,11 @@ jobs:
             --output /tmp/vosk-model-small-ru-0.22.zip
           unzip -q /tmp/vosk-model-small-ru-0.22.zip -d app/src/main/assets
           test -s app/src/main/assets/vosk-model-small-ru-0.22/am/final.mdl
-          du -sh app/src/main/assets/vosk-model-small-ru-0.22
+          curl --fail --location --retry 5 --retry-delay 2 \\
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-dmitri-medium.tar.bz2 \\
+            --output app/src/main/assets/garus-dmitri-voice.tar.bz2
+          test -s app/src/main/assets/garus-dmitri-voice.tar.bz2
+          du -sh app/src/main/assets/vosk-model-small-ru-0.22 app/src/main/assets/garus-dmitri-voice.tar.bz2
 
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
