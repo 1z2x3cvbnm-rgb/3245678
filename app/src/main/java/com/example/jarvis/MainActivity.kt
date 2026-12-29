@@ -101,7 +101,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 .onSuccess {
                     runOnUiThread {
                         neuralVoiceReady.value = neuralVoice.isReady
-                        neuralVoiceStatus.value = if (neuralVoice.isReady) "Голос Гаруса готов · офлайн"
+                        neuralVoiceStatus.value = if (neuralVoice.isReady) "Голос Тени готов · офлайн"
                             else "Голосовая модель найдена, но движок не запущен."
                         voiceInitializationComplete.value = true
                     }
@@ -287,7 +287,7 @@ fun JarvisScreen(
     val offlineLlm = remember { OfflineLlm(context) }
     DisposableEffect(offlineLlm) { onDispose { offlineLlm.close() } }
     var modelReady by remember { mutableStateOf(offlineLlm.isModelDownloaded()) }
-    var modelMessage by remember { mutableStateOf("Встроенная языковая модель Гаруса проверяется…") }
+    var modelMessage by remember { mutableStateOf("Встроенная языковая модель Тени проверяется…") }
     val installedApps = remember { GarusAppAccess.installedApps(context) }
     var selectedApps by remember { mutableStateOf(GarusAppAccess.selectedPackages(context)) }
     var showAppAccessSettings by remember { mutableStateOf(false) }
@@ -314,7 +314,7 @@ fun JarvisScreen(
     var speechToken by remember { mutableStateOf(0) }
     var asrStatus by remember { mutableStateOf("Голосовой режим выключен.") }
     var asrPartial by remember { mutableStateOf("") }
-    val lines = remember { mutableStateListOf(ChatLine("Гарус", "Здравствуйте. Я Гарус. Чем могу помочь?")) }
+    val lines = remember { mutableStateListOf(ChatLine("Тень", "Здравствуйте. Я Тень. Чем могу помочь?")) }
     val chatListState = androidx.compose.foundation.lazy.rememberLazyListState()
 
     LaunchedEffect(lines.size) {
@@ -325,7 +325,7 @@ fun JarvisScreen(
         stopListening()
         listening = false
         asrPartial = ""
-        asrStatus = "Гарус отвечает…"
+        asrStatus = "Тень отвечает…"
         speechToken += 1
         val currentToken = speechToken
         speaking = true
@@ -357,7 +357,7 @@ fun JarvisScreen(
         input = ""
         val commandAnswer = runCommand(text)
         if (commandAnswer != null) {
-            lines.add(ChatLine("Гарус", commandAnswer))
+            lines.add(ChatLine("Тень", commandAnswer))
             say(commandAnswer)
             return
         }
@@ -367,14 +367,14 @@ fun JarvisScreen(
             val memory = text.drop(rememberPrefix.length).trim()
             prefs.edit().putString("user_note", memory).apply()
             val answer = "Запомнил: $memory"
-            lines.add(ChatLine("Гарус", answer))
+            lines.add(ChatLine("Тень", answer))
             say(answer)
             return
         }
         if (text.lowercase().contains("что ты помнишь") || text.lowercase().contains("что ты запомнил")) {
             val memory = prefs.getString("user_note", null)
             val answer = memory?.let { "Я помню: $it" } ?: "Пока у меня нет сохранённых заметок."
-            lines.add(ChatLine("Гарус", answer))
+            lines.add(ChatLine("Тень", answer))
             say(answer)
             return
         }
@@ -384,7 +384,7 @@ fun JarvisScreen(
                 prefs.edit().remove("user_note").apply()
             }
             val answer = if (offlineAnswer == "__CLEAR_MEMORY__") "Локальную заметку удалил." else offlineAnswer
-            lines.add(ChatLine("Гарус", answer))
+            lines.add(ChatLine("Тень", answer))
             say(answer)
             return
         }
@@ -395,9 +395,9 @@ fun JarvisScreen(
                     text.lowercase().startsWith("поищи ") ||
                     text.lowercase().startsWith("поиск ")
                 val answer = if (offlineLlm.isModelDownloaded()) {
-                    modelMessage = "Гарус обрабатывает запрос локально…"
+                    modelMessage = "Тень обрабатывает запрос локально…"
                     val history = lines.dropLast(1).takeLast(6).joinToString("\n") { line ->
-                        (if (line.from == "Вы") "Пользователь" else "Гарус") + ": " + line.text
+                        (if (line.from == "Вы") "Пользователь" else "Тень") + ": " + line.text
                     }.takeLast(900)
                     val normalizedPrompt = text.lowercase()
                     val deepReasoning = text.length > 140 || listOf(
@@ -410,7 +410,7 @@ fun JarvisScreen(
                     if (isSearch) {
                         "Интернет-поиск не настроен. Укажи адрес своего сервера или подключи локальную модель."
                     } else {
-                        "Для свободного диалога скачай Qwen3 кнопкой «Скачать модель». Голосовые команды телефона работают без неё."
+                        "В этой сборке не найдена встроенная модель Qwen3. Установи полную автономную сборку заново."
                     }
                 } else if (isSearch) {
                     JarvisApi.search(text.substringAfter(" ").trim())
@@ -418,17 +418,17 @@ fun JarvisScreen(
                     JarvisApi.chat(text, prefs.getString("user_note", null))
                 }
                 modelMessage = if (offlineLlm.isModelDownloaded()) "Локальная модель готова." else modelMessage
-                lines.add(ChatLine("Гарус", answer))
+                lines.add(ChatLine("Тень", answer))
                 say(answer)
             } catch (e: Exception) {
                 val message = if (offlineLlm.isModelDownloaded()) {
-                    "Не удалось получить ответ от локальной модели: ${e.message ?: "ошибка загрузки или памяти"}. Проверь свободную память и перезапусти Гарус."
+                    "Не удалось получить ответ от локальной модели: ${e.message ?: "ошибка загрузки или памяти"}. Проверь свободную память и перезапусти Тень."
                 } else {
                     OfflineAssistant(context).reply(text, prefs.getString("user_note", null))
-                        ?: "Свободный диалог пока недоступен. Скачай Qwen3 кнопкой «Скачать модель». Голосовые команды телефона работают без неё."
+                        ?: "Свободный диалог недоступен: встроенная модель Qwen3 не найдена. Установи полную автономную сборку заново."
                 }
                 modelMessage = message
-                lines.add(ChatLine("Гарус", message))
+                lines.add(ChatLine("Тень", message))
                 say(message)
             } finally { busy = false }
         }
@@ -456,7 +456,7 @@ fun JarvisScreen(
                     } else {
                         "Не удалось запустить русский распознаватель: " + phrase.removePrefix("__ASR_ERROR__:")
                     }
-                    lines.add(ChatLine("Гарус", reply))
+                    lines.add(ChatLine("Тень", reply))
                     say(reply)
                     return@listen
                 }
@@ -464,25 +464,24 @@ fun JarvisScreen(
                 if (phrase.isNotBlank() && voiceMode) {
                     asrStatus = "Распознано: $phrase"
                     val lower = phrase.lowercase(Locale("ru", "RU"))
-                        .replace("гаррус", "гарус")
-                        .replace("гарусь", "гарус")
-                        .replace("гаруз", "гарус")
-                        .replace("гарусс", "гарус")
+                        .replace("тени", "тень")
+                        .replace("тэн", "тень")
+                        .replace("тен", "тень")
 
                     if (lower.contains("стоп прослушивание") ||
-                        lower.contains("выключись гарус") ||
-                        lower.contains("гарус выключись")) {
+                        lower.contains("выключись тень") ||
+                        lower.contains("тень выключись")) {
                         voiceMode = false
                         wakeWordHeard = false
                         listening = false
                         val reply = "Режим голосовой активации выключен."
-                        lines.add(ChatLine("Гарус", reply))
+                        lines.add(ChatLine("Тень", reply))
                         say(reply)
                         return@listen
                     }
 
                     if (!wakeWordHeard) {
-                        val activation = Regex("гаруса|гаррус|гарусь|гарусс|гаруз|гарус")
+                        val activation = Regex("тени|тень|тэн|тен")
                             .find(phrase.lowercase(Locale("ru", "RU")))
                         if (activation != null) {
                             wakeWordHeard = true
@@ -495,11 +494,11 @@ fun JarvisScreen(
                                 addUser(command)
                             } else {
                                 val reply = "Слушаю вас."
-                                lines.add(ChatLine("Гарус", reply))
+                                lines.add(ChatLine("Тень", reply))
                                 say(reply)
                             }
                         } else {
-                            asrStatus = "Услышал «$phrase», но жду ключевое слово «Гарус»."
+                            asrStatus = "Услышал «$phrase», но жду ключевое слово «Тень»."
                         }
                     } else {
                         wakeWordHeard = false
@@ -539,7 +538,7 @@ fun JarvisScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("ГАРУС", style = MaterialTheme.typography.titleLarge, color = Color(0xFF71D5FF))
+                        Text("ТЕНЬ", style = MaterialTheme.typography.titleLarge, color = Color(0xFF71D5FF))
                         Text("ОФЛАЙН-ПОМОЩНИК", color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
                     }
                     Surface(
@@ -598,7 +597,7 @@ fun JarvisScreen(
                     }
                 }
                 Text(
-                    if (voiceMode && !wakeWordHeard) "Скажи «Гарус», чтобы активировать" else if (voiceMode) "Гарус слушает команду" else "Голосовой режим выключен",
+                    if (voiceMode && !wakeWordHeard) "Скажи «Тень», чтобы активировать" else if (voiceMode) "Тень слушает команду" else "Голосовой режим выключен",
                     color = if (voiceMode) Color(0xFF71D5FF) else Color.LightGray,
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -613,7 +612,7 @@ fun JarvisScreen(
                 Spacer(Modifier.height(3.dp))
                 LazyColumn(state = chatListState, modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(lines) { line ->
-                        val isJarvis = line.from == "Гарус"
+                        val isJarvis = line.from == "Тень"
                         Column(
                             Modifier.fillMaxWidth().background(
                                 if (isJarvis) Color(0xFF10263B) else Color(0xFF1A3448),
@@ -719,7 +718,7 @@ fun JarvisScreen(
                     Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        if (voiceMode) "ВЫКЛЮЧИТЬ ГОЛОСОВОЙ РЕЖИМ" else "АКТИВИРОВАТЬ ГАРУСА",
+                        if (voiceMode) "ВЫКЛЮЧИТЬ ГОЛОСОВОЙ РЕЖИМ" else "АКТИВИРОВАТЬ ТЕНЬА",
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1
                     )
@@ -729,11 +728,11 @@ fun JarvisScreen(
         if (showAppAccessSettings) {
             AlertDialog(
                 onDismissRequest = { showAppAccessSettings = false },
-                title = { Text("Доступ Гаруса к приложениям") },
+                title = { Text("Доступ Тени к приложениям") },
                 text = {
                     Column {
                         Text(
-                            "Отметь приложения, интерфейс которых Гарус сможет читать и которыми сможет управлять по твоим командам. Системные ограничения и защищённые экраны остаются под контролем Android.",
+                            "Отметь приложения, интерфейс которых Тень сможет читать и которыми сможет управлять по твоим командам. Системные ограничения и защищённые экраны остаются под контролем Android.",
                             style = MaterialTheme.typography.bodySmall
                         )
                         Spacer(Modifier.height(8.dp))
