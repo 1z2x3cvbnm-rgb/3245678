@@ -73,7 +73,7 @@ class OfflineLlm(private val context: Context) {
             val memory = ActivityManager.MemoryInfo()
             activityManager.getMemoryInfo(memory)
             if (memory.lowMemory || memory.availMem < MIN_FREE_MEMORY_BYTES) {
-                throw IllegalStateException("Для запуска Гаруса нужно освободить не менее 1 ГБ оперативной памяти.")
+                throw IllegalStateException("Для запуска Тени нужно освободить не менее 1 ГБ оперативной памяти.")
             }
             if (!nativeLoad(modelFile.absolutePath)) {
                 throw IllegalStateException("Не удалось загрузить локальную модель. Проверьте свободную память телефона.")
