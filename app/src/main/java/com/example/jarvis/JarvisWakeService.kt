@@ -23,7 +23,7 @@ class JarvisWakeService : Service() {
     override fun onCreate() {
         super.onCreate()
         createChannel()
-        startForeground(NOTIFICATION_ID, buildNotification("Ожидаю слово «Гарус»"))
+        startForeground(NOTIFICATION_ID, buildNotification("Ожидаю слово «Тень»"))
         speech = VoskOfflineRecognizer(applicationContext)
         speech.start(
             onResult = { phrase -> handlePhrase(phrase) },
@@ -46,15 +46,15 @@ class JarvisWakeService : Service() {
         val lower = normalizeWakePhrase(phrase)
 
         if (lower.contains("стоп прослушивание") ||
-            lower.contains("выключись гарус") ||
-            lower.contains("гарус выключись")) {
+            lower.contains("выключись тень") ||
+            lower.contains("тень выключись")) {
             updateNotification("Фоновое прослушивание остановлено голосовой командой.")
             stopSelf()
             return
         }
 
         if (!expectingCommand) {
-            val wakeMatch = Regex("гаруса|гаррус|гарусь|гарусс|гаруз|гарус")
+            val wakeMatch = Regex("тени|тень|тэн|тен")
                 .find(phrase.lowercase(Locale("ru", "RU")))
             if (wakeMatch != null) {
                 val inlineCommand = phrase.removeRange(wakeMatch.range)
@@ -63,7 +63,7 @@ class JarvisWakeService : Service() {
                     executeRecognizedCommand(inlineCommand)
                 } else {
                     expectingCommand = true
-                    updateNotification("Гарус активирован. Ожидаю команду.")
+                    updateNotification("Тень активирован. Ожидаю команду.")
                     postWakeNotification()
                 }
             }
@@ -76,25 +76,24 @@ class JarvisWakeService : Service() {
     private fun executeRecognizedCommand(command: String) {
         val result = runCatching { JarvisCommandEngine(this).execute(command) }.getOrNull()
         val message = result
-            ?: "Команду распознал. Для полноценного диалога откройте приложение Гарус."
+            ?: "Команду распознал. Для полноценного диалога откройте приложение Тень."
         updateNotification(message)
         postCommandNotification(command, message)
     }
 
     private fun normalizeWakePhrase(value: String): String =
         value.lowercase(Locale("ru", "RU"))
-            .replace("гаррус", "гарус")
-            .replace("гарусь", "гарус")
-            .replace("гаруз", "гарус")
-            .replace("гарусс", "гарус")
+            .replace("тени", "тень")
+            .replace("тэн", "тень")
+            .replace("тен", "тень")
             .replace('ё', 'е')
 
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
-                CHANNEL_ID, "Гарус — голосовой режим",
+                CHANNEL_ID, "Тень — голосовой режим",
                 NotificationManager.IMPORTANCE_LOW
-            ).apply { description = "Показывает, когда Гарус ожидает голосовую активацию." }
+            ).apply { description = "Показывает, когда Тень ожидает голосовую активацию." }
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
     }
@@ -112,7 +111,7 @@ class JarvisWakeService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Гарус активен")
+            .setContentTitle("Тень активен")
             .setContentText(text)
             .setContentIntent(pending)
             .setOngoing(true)
@@ -128,7 +127,7 @@ class JarvisWakeService : Service() {
     private fun postWakeNotification() {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Гарус услышал ключевое слово")
+            .setContentTitle("Тень услышал ключевое слово")
             .setContentText("Скажите команду.")
             .setAutoCancel(true)
             .build()
@@ -138,7 +137,7 @@ class JarvisWakeService : Service() {
     private fun postCommandNotification(command: String, result: String) {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Гарус обработал команду")
+            .setContentTitle("Тень обработал команду")
             .setContentText(result.take(180))
             .setStyle(NotificationCompat.BigTextStyle().bigText("$command\n$result"))
             .setContentIntent(
@@ -166,6 +165,6 @@ class JarvisWakeService : Service() {
         const val NOTIFICATION_ID = 7101
         const val WAKE_NOTIFICATION_ID = 7102
         const val COMMAND_NOTIFICATION_ID = 7103
-        const val ACTIVATION_WORD = "гарус"
+        const val ACTIVATION_WORD = "тень"
     }
 }
