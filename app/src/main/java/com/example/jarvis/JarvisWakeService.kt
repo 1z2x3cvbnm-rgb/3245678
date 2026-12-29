@@ -85,7 +85,6 @@ class JarvisWakeService : Service() {
         value.lowercase(Locale("ru", "RU"))
             .replace("тени", "тень")
             .replace("тэн", "тень")
-            .replace("тен", "тень")
             .replace('ё', 'е')
 
     private fun createChannel() {
