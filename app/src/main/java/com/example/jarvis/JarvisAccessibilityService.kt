@@ -33,7 +33,7 @@ class JarvisAccessibilityService : AccessibilityService() {
     private fun requireAllowedWindow(root: AccessibilityNodeInfo): String? {
         val packageName = root.packageName?.toString()
         return if (GarusAppAccess.isAllowed(this, packageName)) null
-        else "Сначала добавьте это приложение в настройки доступа Гаруса."
+        else "Сначала добавьте это приложение в настройки доступа Тени."
     }
     override fun onInterrupt() = Unit
 
@@ -220,7 +220,7 @@ class JarvisAccessibilityService : AccessibilityService() {
                 command.contains("свайп вверх")
             if (!uiCommand) return null
             if (!isEnabled(context)) {
-                return "Для этой команды включите службу Гаруса в специальных возможностях Android."
+                return "Для этой команды включите службу Тени в специальных возможностях Android."
             }
             val service = active ?: return "Служба управления включена, но Android ещё не подключил её. Попробуйте повторить команду."
             return service.performCommand(raw) ?: "Не удалось распознать действие на экране."
