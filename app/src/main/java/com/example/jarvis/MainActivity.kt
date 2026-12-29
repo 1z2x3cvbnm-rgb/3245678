@@ -45,6 +45,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private val neuralVoiceStatus = mutableStateOf("Голосовая модель: подготовка…")
     private val speechModelReady = mutableStateOf(false)
     private val speechModelStatus = mutableStateOf("Русское распознавание: подготовка…")
+    private val voiceInitializationComplete = mutableStateOf(false)
     private var onRecognized: ((String) -> Unit)? = null
     private var onPartialRecognized: ((String) -> Unit)? = null
     private var onSpeechState: ((String) -> Unit)? = null
@@ -76,6 +77,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         tts = TextToSpeech(this, this)
         offlineSpeech = VoskOfflineRecognizer(applicationContext)
         neuralVoice = GarusNeuralVoice(applicationContext)
+        // Load speech components sequentially. Initializing Vosk, Piper and Qwen
+        // simultaneously can starve the microphone and exhaust memory on phones.
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching { offlineSpeech.prepare() }
                 .onSuccess {
@@ -91,20 +94,22 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     }
                     android.util.Log.e("GARUS-ASR", "Could not preload Russian model", error)
                 }
-        }
-        lifecycleScope.launch(Dispatchers.IO) {
+
+            kotlinx.coroutines.delay(300)
             runCatching { neuralVoice.prepareIfInstalled() }
                 .onSuccess {
                     runOnUiThread {
                         neuralVoiceReady.value = neuralVoice.isReady
                         neuralVoiceStatus.value = if (neuralVoice.isReady) "Голос Гаруса готов · офлайн"
                             else "Голосовая модель найдена, но движок не запущен."
+                        voiceInitializationComplete.value = true
                     }
                 }
                 .onFailure { error ->
                     runOnUiThread {
                         neuralVoiceReady.value = false
                         neuralVoiceStatus.value = "Ошибка голоса: ${error.message ?: "неизвестная ошибка"}"
+                        voiceInitializationComplete.value = true
                     }
                     android.util.Log.e("GARUS-TTS", "Could not initialize bundled voice", error)
                 }
@@ -114,6 +119,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             voiceModelStatus = neuralVoiceStatus.value,
             speechModelReady = speechModelReady.value,
             speechModelStatus = speechModelStatus.value,
+            voiceInitializationComplete = voiceInitializationComplete.value,
             downloadVoice = {
                 lifecycleScope.launch {
                     try {
@@ -264,6 +270,7 @@ fun JarvisScreen(
     voiceModelStatus: String,
     speechModelReady: Boolean,
     speechModelStatus: String,
+    voiceInitializationComplete: Boolean,
     downloadVoice: () -> Unit,
     speak: (String, () -> Unit) -> Unit,
     listen: ((String) -> Unit, (String) -> Unit, (String) -> Unit) -> Unit,
@@ -284,7 +291,8 @@ fun JarvisScreen(
     var selectedApps by remember { mutableStateOf(GarusAppAccess.selectedPackages(context)) }
     var showAppAccessSettings by remember { mutableStateOf(false) }
     // The GGUF is bundled in the APK and copied into private storage on first launch.
-    LaunchedEffect(Unit) {
+    LaunchedEffect(voiceInitializationComplete) {
+        if (!voiceInitializationComplete) return@LaunchedEffect
         modelReady = offlineLlm.isModelDownloaded()
         if (modelReady) {
             modelMessage = "Устанавливаю встроенную офлайн-модель…"
@@ -555,8 +563,8 @@ fun JarvisScreen(
                     Column(Modifier.padding(horizontal = 9.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             StatusPill("ИИ", if (modelReady) "ВСТРОЕН" else "НЕТ МОДЕЛИ", modelReady, Modifier.weight(1f))
-                            StatusPill("РЕЧЬ", if (speechModelReady) "ГОТОВА" else "ЗАГРУЗКА", speechModelReady, Modifier.weight(1f))
-                            StatusPill("ГОЛОС", if (voiceModelReady) "ГОТОВ" else "ЗАГРУЗКА", voiceModelReady, Modifier.weight(1f))
+                            StatusPill("РЕЧЬ", if (speechModelReady) "ГОТОВА" else if (speechModelStatus.startsWith("Ошибка")) "ОШИБКА" else "ЗАГРУЗКА", speechModelReady, Modifier.weight(1f))
+                            StatusPill("ГОЛОС", if (voiceModelReady) "ГОТОВ" else if (voiceModelStatus.startsWith("Ошибка")) "ОШИБКА" else "ЗАГРУЗКА", voiceModelReady, Modifier.weight(1f))
                         }
                         Text(
                             when {
