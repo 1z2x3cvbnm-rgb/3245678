@@ -18,7 +18,7 @@ class JarvisReminderReceiver : BroadcastReceiver() {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Гарус — напоминания", NotificationManager.IMPORTANCE_HIGH)
+                NotificationChannel(CHANNEL_ID, "Тень — напоминания", NotificationManager.IMPORTANCE_HIGH)
             )
         }
         val openApp = Intent(context, MainActivity::class.java)
@@ -28,7 +28,7 @@ class JarvisReminderReceiver : BroadcastReceiver() {
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("Гарус — напоминание")
+            .setContentTitle("Тень — напоминание")
             .setContentText(reminder.title)
             .setStyle(NotificationCompat.BigTextStyle().bigText(reminder.title))
             .setContentIntent(contentIntent)
