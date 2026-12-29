@@ -41,6 +41,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private lateinit var offlineSpeech: VoskOfflineRecognizer
     private var onRecognized: ((String) -> Unit)? = null
+    private var onPartialRecognized: ((String) -> Unit)? = null
+    private var onSpeechState: ((String) -> Unit)? = null
     private var backgroundStartPending = false
 
     private val micPermission = registerForActivityResult(
@@ -69,8 +71,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         offlineSpeech = VoskOfflineRecognizer(applicationContext)
         setContent { JarvisScreen(
             speak = { text, onComplete -> speak(text, onComplete) },
-            listen = { callback ->
-                onRecognized = callback
+            listen = { onResult, onPartial, onState ->
+                onRecognized = onResult
+                onPartialRecognized = onPartial
+                onSpeechState = onState
                 if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                     == PackageManager.PERMISSION_GRANTED) startListeningInternal()
                 else micPermission.launch(Manifest.permission.RECORD_AUDIO)
@@ -135,6 +139,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
+            override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                if (utteranceId == expectedUtteranceId) {
+                    runOnUiThread { onComplete() }
+                }
+            }
+
             private val expectedUtteranceId = utteranceId
         })
         val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
@@ -144,6 +154,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun startListeningInternal() {
         offlineSpeech.start(
             onResult = { recognized -> onRecognized?.invoke(recognized) },
+            onPartial = { partial -> onPartialRecognized?.invoke(partial) },
+            onState = { state -> onSpeechState?.invoke(state) },
             onError = { message -> onRecognized?.invoke("__ASR_ERROR__:$message") }
         )
     }
@@ -163,7 +175,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 @Composable
 fun JarvisScreen(
     speak: (String, () -> Unit) -> Unit,
-    listen: ((String) -> Unit) -> Unit,
+    listen: ((String) -> Unit, (String) -> Unit, (String) -> Unit) -> Unit,
     stopListening: () -> Unit,
     startBackground: () -> Unit,
     stopBackground: () -> Unit,
@@ -211,20 +223,36 @@ fun JarvisScreen(
     var busy by remember { mutableStateOf(false) }
     var speaking by remember { mutableStateOf(false) }
     var speechToken by remember { mutableStateOf(0) }
+    var asrStatus by remember { mutableStateOf("Голосовой режим выключен.") }
+    var asrPartial by remember { mutableStateOf("") }
     val lines = remember { mutableStateListOf(ChatLine("Гарус", "Здравствуйте. Я Гарус. Чем могу помочь?")) }
 
     fun say(text: String) {
         stopListening()
         listening = false
+        asrPartial = ""
+        asrStatus = "Гарус отвечает…"
         speechToken += 1
         val currentToken = speechToken
         speaking = true
         speak(text) {
-            // Resume on the actual TTS completion callback instead of estimating
-            // speech duration from text length.
+            // The TTS callback is primary. A watchdog below also prevents the
+            // microphone staying disabled if a vendor TTS engine loses onDone.
             scope.launch {
-                delay(120)
-                if (speechToken == currentToken) speaking = false
+                delay(150)
+                if (speechToken == currentToken) {
+                    speaking = false
+                    asrStatus = "Готов слушать."
+                }
+            }
+        }
+        scope.launch {
+            val fallbackMs = (text.length * 105L + 2500L).coerceIn(5000L, 22000L)
+            delay(fallbackMs)
+            if (speechToken == currentToken && speaking) {
+                android.util.Log.w("GARUS-TTS", "TTS completion watchdog resumed voice listening")
+                speaking = false
+                asrStatus = "Возобновляю прослушивание."
             }
         }
     }
@@ -269,10 +297,14 @@ fun JarvisScreen(
         scope.launch {
             busy = true
             try {
+                val isSearch = text.lowercase().startsWith("найди ") ||
+                    text.lowercase().startsWith("поищи ") ||
+                    text.lowercase().startsWith("поиск ")
                 val answer = if (offlineLlm.isModelDownloaded()) {
-                    val history = lines.dropLast(1).takeLast(8).joinToString("\n") { line ->
+                    modelMessage = "Гарус обрабатывает запрос локально…"
+                    val history = lines.dropLast(1).takeLast(6).joinToString("\n") { line ->
                         (if (line.from == "Вы") "Пользователь" else "Гарус") + ": " + line.text
-                    }.takeLast(2200)
+                    }.takeLast(1500)
                     val normalizedPrompt = text.lowercase()
                     val deepReasoning = text.length > 140 || listOf(
                         "объясни", "почему", "сравни", "проанализируй", "разбери",
@@ -280,13 +312,18 @@ fun JarvisScreen(
                         "пошагово", "в чём разница", "какие причины"
                     ).any { normalizedPrompt.contains(it) }
                     offlineLlm.reply(text, history, deepReasoning)
-                } else if (text.lowercase().startsWith("найди ") ||
-                    text.lowercase().startsWith("поищи ") ||
-                    text.lowercase().startsWith("поиск ")) {
+                } else if (!JarvisApi.canUseConfiguredServer()) {
+                    if (isSearch) {
+                        "Интернет-поиск не настроен. Укажи адрес своего сервера или подключи локальную модель."
+                    } else {
+                        "Для свободного диалога скачай Qwen3 кнопкой «Скачать модель». Голосовые команды телефона работают без неё."
+                    }
+                } else if (isSearch) {
                     JarvisApi.search(text.substringAfter(" ").trim())
                 } else {
                     JarvisApi.chat(text, prefs.getString("user_note", null))
                 }
+                modelMessage = if (offlineLlm.isModelDownloaded()) "Локальная модель готова." else modelMessage
                 lines.add(ChatLine("Гарус", answer))
                 say(answer)
             } catch (e: Exception) {
@@ -300,61 +337,83 @@ fun JarvisScreen(
 
 
     fun beginJarvisListening() {
+        if (!voiceMode || busy || speaking || listening) return
         listening = true
-        listen { recognized ->
-            val phrase = recognized.trim()
-            if (phrase == "__MIC_PERMISSION_DENIED__" || phrase.startsWith("__ASR_ERROR__:")) {
-                voiceMode = false
-                listening = false
-                val reply = if (phrase == "__MIC_PERMISSION_DENIED__") {
-                    "Без разрешения на микрофон я не могу услышать команду."
-                } else {
-                    "Ошибка русского офлайн-распознавания: " + phrase.removePrefix("__ASR_ERROR__:")
-                }
-                lines.add(ChatLine("Гарус", reply))
-                say(reply)
-                return@listen
-            }
-            if (phrase.isNotBlank() && voiceMode) {
-                val lower = phrase.lowercase()
-                    .replace("гаррус", "гарус")
-                    .replace("гарусь", "гарус")
-                    .replace("гаруз", "гарус")
-                    .replace("гарусс", "гарус")
-                if (lower.contains("стоп прослушивание") || lower.contains("выключись гарус") ||
-                    lower.contains("гарус выключись")) {
+        asrPartial = ""
+        asrStatus = "Запускаю русский распознаватель…"
+        listen(
+            { recognized ->
+                val phrase = recognized.trim()
+                if (phrase == "__MIC_PERMISSION_DENIED__" || phrase.startsWith("__ASR_ERROR__:")) {
                     voiceMode = false
-                    wakeWordHeard = false
                     listening = false
-                    val reply = "Режим голосовой активации выключен."
+                    asrStatus = if (phrase == "__MIC_PERMISSION_DENIED__") {
+                        "Нет разрешения на микрофон."
+                    } else {
+                        "Ошибка распознавания: " + phrase.removePrefix("__ASR_ERROR__:")
+                    }
+                    val reply = if (phrase == "__MIC_PERMISSION_DENIED__") {
+                        "Без разрешения на микрофон я не могу услышать команду."
+                    } else {
+                        "Не удалось запустить русский распознаватель: " + phrase.removePrefix("__ASR_ERROR__:")
+                    }
                     lines.add(ChatLine("Гарус", reply))
                     say(reply)
                     return@listen
                 }
-                if (!wakeWordHeard) {
-                    val activation = Regex("гаруса|гаррус|гарусь|гарусс|гаруз|гарус").find(phrase.lowercase(Locale("ru", "RU")))
-                    if (activation != null) {
-                        wakeWordHeard = true
-                        val command = phrase.removeRange(activation.range).trim().trim(',', '.', ' ', '!')
-                        if (command.isNotBlank()) addUser(command)
-                        else {
-                            val reply = "Слушаю вас."
-                            lines.add(ChatLine("Гарус", reply))
-                            say(reply)
-                        }
+
+                if (phrase.isNotBlank() && voiceMode) {
+                    asrStatus = "Распознано: $phrase"
+                    val lower = phrase.lowercase(Locale("ru", "RU"))
+                        .replace("гаррус", "гарус")
+                        .replace("гарусь", "гарус")
+                        .replace("гаруз", "гарус")
+                        .replace("гарусс", "гарус")
+
+                    if (lower.contains("стоп прослушивание") ||
+                        lower.contains("выключись гарус") ||
+                        lower.contains("гарус выключись")) {
+                        voiceMode = false
+                        wakeWordHeard = false
+                        listening = false
+                        val reply = "Режим голосовой активации выключен."
+                        lines.add(ChatLine("Гарус", reply))
+                        say(reply)
+                        return@listen
                     }
-                } else {
-                    addUser(phrase)
+
+                    if (!wakeWordHeard) {
+                        val activation = Regex("гаруса|гаррус|гарусь|гарусс|гаруз|гарус")
+                            .find(lower)
+                        if (activation != null) {
+                            wakeWordHeard = true
+                            val command = phrase.removeRange(activation.range)
+                                .trim().trim(',', '.', ' ', '!')
+                            if (command.isNotBlank()) {
+                                wakeWordHeard = false
+                                addUser(command)
+                            } else {
+                                val reply = "Слушаю вас."
+                                lines.add(ChatLine("Гарус", reply))
+                                say(reply)
+                            }
+                        } else {
+                            asrStatus = "Услышал «$phrase», но жду ключевое слово «Гарус»."
+                        }
+                    } else {
+                        wakeWordHeard = false
+                        addUser(phrase)
+                    }
                 }
-            } else if (!voiceMode && phrase.isNotBlank()) {
-                addUser(phrase)
+            },
+            { partial ->
+                asrPartial = partial
+                if (partial.isNotBlank() && voiceMode) asrStatus = "Слышу: $partial"
+            },
+            { state ->
+                if (voiceMode) asrStatus = state
             }
-            scope.launch {
-                delay(600)
-                if (voiceMode && !busy && !speaking) beginJarvisListening()
-                else listening = false
-            }
-        }
+        )
     }
 
     LaunchedEffect(voiceMode, busy, speaking) {
@@ -424,6 +483,14 @@ fun JarvisScreen(
                     color = if (voiceMode) Color(0xFF71D5FF) else Color.LightGray,
                     style = MaterialTheme.typography.bodySmall
                 )
+                if (voiceMode) {
+                    Text(
+                        asrStatus,
+                        color = if (asrStatus.startsWith("Ошибка") || asrStatus.startsWith("Нет разрешения"))
+                            Color(0xFFFF9B87) else Color.LightGray,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(lines) { line ->
@@ -518,24 +585,9 @@ fun JarvisScreen(
                             voiceMode = true
                             wakeWordHeard = false
                             onVoiceModeStarted()
-                            if (modelReady) {
-                                // Load the model before opening the microphone so model
-                                // loading does not compete with Russian speech recognition.
-                                busy = true
-                                scope.launch {
-                                    modelMessage = "Подготавливаю Qwen3 для быстрых ответов…"
-                                    val prepared = runCatching { offlineLlm.prepare() }
-                                    modelMessage = if (prepared.isSuccess) {
-                                        "Qwen3 подготовлена. Русский голосовой режим готов."
-                                    } else {
-                                        "Модель не удалось подготовить: ${prepared.exceptionOrNull()?.message ?: "ошибка"}"
-                                    }
-                                    busy = false
-                                    if (voiceMode) beginJarvisListening()
-                                }
-                            } else {
-                                beginJarvisListening()
-                            }
+                            // Start Russian ASR immediately. Never make the microphone
+                            // wait for the 1.28 GB Qwen model to load into RAM.
+                            beginJarvisListening()
                         }
                     },
                     modifier = Modifier.fillMaxWidth().height(58.dp),
@@ -607,6 +659,9 @@ object JarvisApi {
             }
         }
     }
+
+    fun canUseConfiguredServer(): Boolean =
+        !(BuildConfig.BASE_URL.contains("10.0.2.2") && !isEmulator())
 
     private fun isEmulator(): Boolean =
         android.os.Build.FINGERPRINT.startsWith("generic") ||
