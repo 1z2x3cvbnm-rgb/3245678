@@ -327,8 +327,13 @@ fun JarvisScreen(
                 lines.add(ChatLine("Гарус", answer))
                 say(answer)
             } catch (e: Exception) {
-                val message = OfflineAssistant(context).reply(text, prefs.getString("user_note", null))
-                    ?: "Сейчас я работаю без подключения к ИИ-серверу. Могу выполнять локальные команды. Скажите «Что ты умеешь?», чтобы услышать список."
+                val message = if (offlineLlm.isModelDownloaded()) {
+                    "Не удалось получить ответ от локальной модели: ${e.message ?: "ошибка загрузки или памяти"}. Проверь свободную память и перезапусти Гарус."
+                } else {
+                    OfflineAssistant(context).reply(text, prefs.getString("user_note", null))
+                        ?: "Свободный диалог пока недоступен. Скачай Qwen3 кнопкой «Скачать модель». Голосовые команды телефона работают без неё."
+                }
+                modelMessage = message
                 lines.add(ChatLine("Гарус", message))
                 say(message)
             } finally { busy = false }
@@ -391,6 +396,8 @@ fun JarvisScreen(
                                 .trim().trim(',', '.', ' ', '!')
                             if (command.isNotBlank()) {
                                 wakeWordHeard = false
+                                listening = false
+                                stopListening()
                                 addUser(command)
                             } else {
                                 val reply = "Слушаю вас."
@@ -402,6 +409,8 @@ fun JarvisScreen(
                         }
                     } else {
                         wakeWordHeard = false
+                        listening = false
+                        stopListening()
                         addUser(phrase)
                     }
                 }
