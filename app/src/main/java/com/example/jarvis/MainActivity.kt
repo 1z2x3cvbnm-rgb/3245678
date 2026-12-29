@@ -1,6 +1,7 @@
 package com.example.jarvis
 
 import android.Manifest
+import android.graphics.Bitmap
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -8,10 +9,15 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Image as ImageIcon
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -26,6 +33,8 @@ import androidx.compose.animation.core.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.launch
@@ -195,6 +204,37 @@ fun JarvisScreen(
     var showAppAccessSettings by remember { mutableStateOf(false) }
     var adultMode by remember { mutableStateOf(prefs.getBoolean("adult_mode_enabled", false)) }
     var showAdultConfirmation by remember { mutableStateOf(false) }
+    var originalImage by remember { mutableStateOf<Bitmap?>(null) }
+    var editedImage by remember { mutableStateOf<Bitmap?>(null) }
+    var showImageEditor by remember { mutableStateOf(false) }
+    var loadingImage by remember { mutableStateOf(false) }
+    var savingImage by remember { mutableStateOf(false) }
+
+    val imagePicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                loadingImage = true
+                try {
+                    val loaded = withContext(Dispatchers.IO) { ImageTools.load(context, uri) }
+                    originalImage = loaded
+                    editedImage = loaded.copy(Bitmap.Config.ARGB_8888, true)
+                        ?: throw IllegalStateException("Не удалось подготовить копию изображения.")
+                    showImageEditor = true
+                } catch (error: Exception) {
+                    modelMessage = "Не удалось открыть изображение: ${error.message ?: "ошибка чтения"}"
+                } finally {
+                    loadingImage = false
+                }
+            }
+        }
+    }
+
+    fun transformEditedImage(transform: (Bitmap) -> Bitmap) {
+        val current = editedImage ?: return
+        editedImage = transform(current)
+    }
 
     LaunchedEffect(downloadId) {
         val id = downloadId ?: return@LaunchedEffect
@@ -539,6 +579,15 @@ fun JarvisScreen(
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = {
+                            imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        enabled = !loadingImage
+                    ) {
+                        if (loadingImage) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        else Icon(ImageIcon, contentDescription = "Открыть редактор изображений", tint = Color(0xFF71D5FF))
+                    }
                     OutlinedTextField(
                         value = input, onValueChange = { input = it },
                         modifier = Modifier.weight(1f),
@@ -549,6 +598,9 @@ fun JarvisScreen(
                     IconButton(onClick = { addUser(input) }, enabled = input.isNotBlank()) {
                         Icon(Icons.Default.Send, contentDescription = "Отправить", tint = Color(0xFF71D5FF))
                     }
+                }
+                if (loadingImage) {
+                    Text("Открываю изображение…", color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
                 }
                 Spacer(Modifier.height(4.dp))
                 Row(
@@ -636,6 +688,103 @@ fun JarvisScreen(
                     )
                 }
             }
+        }
+        if (showImageEditor && editedImage != null) {
+            val previewBitmap = editedImage!!
+            AlertDialog(
+                onDismissRequest = { if (!savingImage) showImageEditor = false },
+                title = { Text("Редактор изображений") },
+                text = {
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .heightIn(max = 520.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Image(
+                            bitmap = previewBitmap.asImageBitmap(),
+                            contentDescription = "Предпросмотр изображения",
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp),
+                            contentScale = ContentScale.Fit
+                        )
+                        Text(
+                            "Обработка выполняется локально на телефоне. Можно поворачивать, отражать, кадрировать и применять фильтры.",
+                            color = Color.LightGray,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            "Размер: ${previewBitmap.width} × ${previewBitmap.height}",
+                            color = Color.LightGray,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { transformEditedImage { ImageTools.rotate90(it) } },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            ) { Text("Поворот", style = MaterialTheme.typography.labelSmall) }
+                            OutlinedButton(
+                                onClick = { transformEditedImage { ImageTools.mirror(it) } },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            ) { Text("Отразить", style = MaterialTheme.typography.labelSmall) }
+                            OutlinedButton(
+                                onClick = { transformEditedImage { ImageTools.cropSquare(it) } },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            ) { Text("Квадрат", style = MaterialTheme.typography.labelSmall) }
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { transformEditedImage { ImageTools.grayscale(it) } },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            ) { Text("Ч/Б", style = MaterialTheme.typography.labelSmall) }
+                            OutlinedButton(
+                                onClick = { transformEditedImage { ImageTools.sepia(it) } },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            ) { Text("Сепия", style = MaterialTheme.typography.labelSmall) }
+                            OutlinedButton(
+                                onClick = {
+                                    originalImage?.let { source ->
+                                        editedImage = source.copy(Bitmap.Config.ARGB_8888, true)
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            ) { Text("Сброс", style = MaterialTheme.typography.labelSmall) }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = !savingImage,
+                        onClick = {
+                            val bitmapToSave = editedImage ?: return@TextButton
+                            scope.launch {
+                                savingImage = true
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        ImageTools.saveToGallery(context, bitmapToSave)
+                                    }
+                                    modelMessage = "Изображение сохранено в Pictures/Garus."
+                                    showImageEditor = false
+                                } catch (error: Exception) {
+                                    modelMessage = "Не удалось сохранить изображение: ${error.message ?: "ошибка"}"
+                                } finally {
+                                    savingImage = false
+                                }
+                            }
+                        }
+                    ) { Text(if (savingImage) "Сохраняю…" else "Сохранить") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showImageEditor = false }, enabled = !savingImage) {
+                        Text("Закрыть")
+                    }
+                }
+            )
         }
         if (showAdultConfirmation) {
             AlertDialog(
