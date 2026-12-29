@@ -124,18 +124,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             override fun onStart(utteranceId: String?) = Unit
 
             override fun onDone(utteranceId: String?) {
-                if (utteranceId == this@MainActivity.utteranceIdForCallback) {
+                if (utteranceId == expectedUtteranceId) {
                     runOnUiThread { onComplete() }
                 }
             }
 
             override fun onError(utteranceId: String?) {
-                if (utteranceId == this@MainActivity.utteranceIdForCallback) {
+                if (utteranceId == expectedUtteranceId) {
                     runOnUiThread { onComplete() }
                 }
             }
 
-            private val utteranceIdForCallback = utteranceId
+            private val expectedUtteranceId = utteranceId
         })
         val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
         if (result == TextToSpeech.ERROR) runOnUiThread { onComplete() }
