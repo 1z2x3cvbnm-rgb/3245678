@@ -29,7 +29,7 @@ class JarvisCommandEngine(private val context: Context) {
                 "активируй управление телефоном", "разреши управлять телефоном")) {
             return launchSettings(
                 Settings.ACTION_ACCESSIBILITY_SETTINGS,
-                "Открыл настройки специальных возможностей. Найдите Гарус и включите службу управления."
+                "Открыл настройки специальных возможностей. Найдите Тень и включите службу управления."
             )
         }
 
@@ -106,7 +106,7 @@ class JarvisCommandEngine(private val context: Context) {
             containsAny(command, "поставь будильник", "создай будильник", "установи будильник") -> {
                 val time = Regex("(?:на\\s*)?(\\d{1,2})[:. ](\\d{2})").find(command)
                 val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
-                    putExtra(AlarmClock.EXTRA_MESSAGE, "Гарус")
+                    putExtra(AlarmClock.EXTRA_MESSAGE, "Тень")
                     if (time != null) {
                         putExtra(AlarmClock.EXTRA_HOUR, time.groupValues[1].toInt().coerceIn(0, 23))
                         putExtra(AlarmClock.EXTRA_MINUTES, time.groupValues[2].toInt().coerceIn(0, 59))
@@ -120,7 +120,7 @@ class JarvisCommandEngine(private val context: Context) {
                 val duration = (minutes ?: 0) * 60 + (seconds ?: 0)
                 val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
                     if (duration > 0) putExtra(AlarmClock.EXTRA_LENGTH, duration)
-                    putExtra(AlarmClock.EXTRA_MESSAGE, "Гарус")
+                    putExtra(AlarmClock.EXTRA_MESSAGE, "Тень")
                     putExtra(AlarmClock.EXTRA_SKIP_UI, false)
                 }
                 return launch(intent, if (duration > 0) "Запускаю таймер." else "Открываю таймер. Назовите длительность.")
@@ -178,7 +178,7 @@ class JarvisCommandEngine(private val context: Context) {
             }
             triggerAt = calendar.timeInMillis
         } else {
-            return "Скажите, например: «Гарус, напомни купить молоко через 20 минут» или «напомни позвонить маме в 18:30»."
+            return "Скажите, например: «Тень, напомни купить молоко через 20 минут» или «напомни позвонить маме в 18:30»."
         }
         if (title.isBlank()) return "Что именно нужно напомнить?"
         return try {
