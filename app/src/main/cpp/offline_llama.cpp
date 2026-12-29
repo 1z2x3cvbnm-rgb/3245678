@@ -148,7 +148,16 @@ Java_com_example_jarvis_OfflineLlm_nativeGenerate(JNIEnv * env, jobject, jstring
 
     llama_batch_ext_free(batch);
     llama_sampler_free(sampler);
-    if (answer.empty()) answer = "Не удалось сформировать ответ. Попробуйте переформулировать вопрос.";
+
+    // In Qwen3 thinking mode, never display or speak the private reasoning block.
+    const std::string think_end = "</think>";
+    const size_t think_end_pos = answer.rfind(think_end);
+    if (think_end_pos != std::string::npos) {
+        answer = answer.substr(think_end_pos + think_end.size());
+    } else if (answer.find("<think>") != std::string::npos) {
+        answer.clear(); // The model did not finish its reasoning block within the token budget.
+    }
+    if (answer.empty()) answer = "Не удалось завершить ответ. Попробуйте задать вопрос короче.";
     return env->NewStringUTF(answer.c_str());
 }
 
