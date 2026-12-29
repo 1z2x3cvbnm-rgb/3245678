@@ -46,9 +46,9 @@ Java_com_example_jarvis_OfflineLlm_nativeLoad(JNIEnv * env, jobject, jstring pat
     }
 
     auto context_params = llama_context_default_params();
-    context_params.n_ctx = 2048;
-    context_params.n_batch = 256;
-    context_params.n_ubatch = 128;
+    context_params.n_ctx = 1536;
+    context_params.n_batch = 192;
+    context_params.n_ubatch = 96;
     g_context = llama_init_from_model(g_model, context_params);
     if (!g_context) {
         LOGE("Unable to create inference context");
@@ -141,7 +141,7 @@ Java_com_example_jarvis_OfflineLlm_nativeGenerate(JNIEnv * env, jobject, jstring
 
     std::string answer;
     int32_t position = token_count;
-    const int max_generation_tokens = deep_reasoning ? 192 : 80;
+    const int max_generation_tokens = deep_reasoning ? 112 : 56;
     for (int i = 0; i < max_generation_tokens && position < 2048; ++i) {
         llama_token token = llama_sampler_sample(sampler, g_context, -1);
         if (llama_vocab_is_eog(g_vocab, token)) break;
