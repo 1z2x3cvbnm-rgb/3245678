@@ -1,4 +1,4 @@
-name: Build Garus Android APK — fully offline
+name: Build Ten Android APK — fully offline
 
 on:
   workflow_dispatch:
@@ -92,7 +92,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Garus-fully-offline-APK
+          name: Ten-fully-offline-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
