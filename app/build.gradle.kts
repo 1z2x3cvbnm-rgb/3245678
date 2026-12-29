@@ -35,6 +35,11 @@ android {
         cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.31.6" }
     }
 
+    androidResources {
+        // Keep the large GGUF model uncompressed so it can be streamed efficiently from APK assets.
+        noCompress += "gguf"
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
