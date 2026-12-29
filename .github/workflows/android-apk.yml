@@ -40,13 +40,11 @@ jobs:
       - name: Add Sherpa-ONNX Android native libraries
         run: |
           mkdir -p /tmp/sherpa-android app/src/main/jniLibs/arm64-v8a
-          curl --fail --location --retry 5 --retry-delay 2 \\
-            https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-android.tar.bz2 \\
+          curl --fail --location --retry 5 --retry-delay 2 \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-android.tar.bz2 \
             --output /tmp/sherpa-onnx-android.tar.bz2
           tar -xjf /tmp/sherpa-onnx-android.tar.bz2 -C /tmp/sherpa-android
-          find /tmp/sherpa-android -type f -path '*/jniLibs/arm64-v8a/*.so' \\
-            -exec cp -v {} app/src/main/jniLibs/arm64-v8a/ \\
-            \\
+          find /tmp/sherpa-android -type f -path '*/jniLibs/arm64-v8a/*.so' -exec cp -v {} app/src/main/jniLibs/arm64-v8a/ \\\;
           test -s app/src/main/jniLibs/arm64-v8a/libsherpa-onnx-jni.so
           echo "Sherpa-ONNX ARM64 libraries bundled:"
           ls -lh app/src/main/jniLibs/arm64-v8a
