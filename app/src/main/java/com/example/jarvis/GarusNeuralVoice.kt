@@ -190,6 +190,6 @@ class GarusNeuralVoice(private val context: Context) {
     }
 
     companion object {
-        const val BUNDLED_ARCHIVE = "garus-dmitri-voice.tar.bz2"
+        const val BUNDLED_ARCHIVE = "garus-dmitri-voice.bin"
     }
 }
