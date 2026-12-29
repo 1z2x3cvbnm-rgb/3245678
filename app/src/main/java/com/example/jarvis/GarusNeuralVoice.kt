@@ -124,7 +124,7 @@ class GarusNeuralVoice(private val context: Context) {
         val tts = engine ?: throw IllegalStateException("Нейросетевой голос ещё не загружен.")
         val parts = text.split(Regex("(?<=[.!?…])\\s+")).filter { it.isNotBlank() }
         for (part in parts) {
-            val result = piperPhonemizeText(part, tts.lang().ifBlank { "ru" })
+            val result = piperPhonemizeText(part, tts.getLang().ifBlank { "ru" })
                 ?: throw IllegalStateException("Не удалось подготовить русскую речь.")
             val phonemes = try {
                 Array(result.numSentences) { index -> result.getPhonemes(index) }
