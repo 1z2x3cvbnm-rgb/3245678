@@ -54,7 +54,7 @@ class JarvisWakeService : Service() {
         }
 
         if (!expectingCommand) {
-            val wakeMatch = Regex("тени|тень|тэн|тен")
+            val wakeMatch = Regex("(?<![а-яё])(?:тени|тень|тэн|тен)(?![а-яё])")
                 .find(phrase.lowercase(Locale("ru", "RU")))
             if (wakeMatch != null) {
                 val inlineCommand = phrase.removeRange(wakeMatch.range)
