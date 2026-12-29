@@ -28,10 +28,17 @@ class GarusNeuralVoice(private val context: Context) {
     private val root = File(context.filesDir, "garus-neural-voice")
     private val archive = File(context.cacheDir, BUNDLED_ARCHIVE)
     @Volatile private var engine: OfflineTts? = null
-    val isModelDownloaded: Boolean
-        get() = File(root, "vits-piper-ru_RU-dmitri-medium/ru_RU-dmitri-medium.onnx").isFile &&
-            File(root, "vits-piper-ru_RU-dmitri-medium/tokens.txt").isFile
+    private fun locateVoiceFiles(): Pair<File, File>? {
+        if (!root.exists()) return null
+        val model = root.walkTopDown().firstOrNull {
+            it.isFile && it.extension.equals("onnx", ignoreCase = true) &&
+                it.name.contains("dmitri", ignoreCase = true)
+        } ?: return null
+        val tokens = File(model.parentFile, "tokens.txt")
+        return if (tokens.isFile && tokens.length() > 0L) model to tokens else null
+    }
 
+    val isModelDownloaded: Boolean get() = locateVoiceFiles() != null
     val isReady: Boolean get() = engine != null
 
     suspend fun prepareIfInstalled() = withContext(Dispatchers.IO) {
@@ -49,16 +56,36 @@ class GarusNeuralVoice(private val context: Context) {
     @Synchronized
     private fun installBundledModel() {
         if (isModelDownloaded) return
+
+        // Never reuse a partial archive or half-extracted directory from an interrupted launch.
+        root.deleteRecursively()
         root.mkdirs()
-        if (!archive.isFile || archive.length() == 0L) {
+        val temporaryArchive = File(context.cacheDir, "$BUNDLED_ARCHIVE.part")
+        temporaryArchive.delete()
+        try {
             context.assets.open(BUNDLED_ARCHIVE).use { input ->
-                FileOutputStream(archive).use { output -> input.copyTo(output) }
+                FileOutputStream(temporaryArchive).use { output ->
+                    input.copyTo(output, 1024 * 1024)
+                    output.fd.sync()
+                }
             }
-        }
-        extractArchive()
-        archive.delete()
-        if (!isModelDownloaded) {
-            throw IllegalStateException("Встроенная голосовая модель повреждена или неполная.")
+            if (temporaryArchive.length() < MIN_ARCHIVE_BYTES) {
+                throw IllegalStateException("Встроенный архив голосовой модели пустой или неполный.")
+            }
+            archive.delete()
+            if (!temporaryArchive.renameTo(archive)) {
+                throw IllegalStateException("Не удалось подготовить архив голосовой модели.")
+            }
+            extractArchive()
+            if (!isModelDownloaded) {
+                throw IllegalStateException("В архиве не найдены модель Дмитрий ONNX и файл tokens.txt.")
+            }
+        } catch (error: Throwable) {
+            root.deleteRecursively()
+            throw error
+        } finally {
+            temporaryArchive.delete()
+            archive.delete()
         }
     }
 
@@ -69,7 +96,8 @@ class GarusNeuralVoice(private val context: Context) {
                 while (true) {
                     val entry = tar.nextTarEntry ?: break
                     val destination = File(root, entry.name).canonicalFile
-                    if (!destination.path.startsWith(canonicalRoot.path + File.separator)) {
+                    if (destination != canonicalRoot &&
+                        !destination.path.startsWith(canonicalRoot.path + File.separator)) {
                         throw SecurityException("Недопустимый путь в архиве")
                     }
                     if (entry.isDirectory) {
@@ -95,12 +123,10 @@ class GarusNeuralVoice(private val context: Context) {
     @Synchronized
     private fun initialize() {
         if (engine != null) return
-        val modelDir = File(root, "vits-piper-ru_RU-dmitri-medium")
-        val model = File(modelDir, "ru_RU-dmitri-medium.onnx")
-        val tokens = File(modelDir, "tokens.txt")
-        if (!model.isFile || !tokens.isFile) {
-            throw IllegalStateException("Файлы голосовой модели отсутствуют после распаковки.")
-        }
+        val files = locateVoiceFiles()
+            ?: throw IllegalStateException("Не найдены файлы голосовой модели Дмитрий ONNX и tokens.txt.")
+        val model = files.first
+        val tokens = files.second
         piperPhonemizeInitialize(context)
         val vits = OfflineTtsVitsModelConfig.builder()
             .setModel(model.absolutePath)
@@ -191,5 +217,6 @@ class GarusNeuralVoice(private val context: Context) {
 
     companion object {
         const val BUNDLED_ARCHIVE = "garus-dmitri-voice.bin"
+        private const val MIN_ARCHIVE_BYTES = 1_000_000L
     }
 }
