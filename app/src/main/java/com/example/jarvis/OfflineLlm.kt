@@ -11,7 +11,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * Downloads a GGUF model once and runs it locally through llama.cpp JNI.
- * The model is deliberately kept outside the APK because it is about 1.1 GB.
+ * The language model remains a separate download; the Russian neural voice is bundled in the APK. The runtime target is up to 4 GB, subject to Android memory management.
  */
 class OfflineLlm(private val context: Context) {
     private val modelFile: File
@@ -54,7 +54,7 @@ class OfflineLlm(private val context: Context) {
             val memory = ActivityManager.MemoryInfo()
             activityManager.getMemoryInfo(memory)
             if (memory.lowMemory || memory.availMem < MIN_FREE_MEMORY_BYTES) {
-                throw IllegalStateException("Для запуска Гаруса нужно освободить не менее 600 МБ оперативной памяти.")
+                throw IllegalStateException("Для запуска Гаруса нужно освободить не менее 1 ГБ оперативной памяти.")
             }
             if (!nativeLoad(modelFile.absolutePath)) {
                 throw IllegalStateException("Не удалось загрузить локальную модель. Проверьте свободную память телефона.")
@@ -80,7 +80,7 @@ class OfflineLlm(private val context: Context) {
         const val MODEL_FILE = "Qwen3-1.7B-Q4_K_M.gguf"
         const val MODEL_URL = "https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf"
         private const val MIN_MODEL_BYTES = 1_000_000_000L
-        private const val MIN_FREE_MEMORY_BYTES = 600L * 1024L * 1024L
+        private const val MIN_FREE_MEMORY_BYTES = 1024L * 1024L * 1024L
         private const val MAX_HISTORY_CHARS = 900
         @Volatile private var nativeReady = false
         private val modelLock = Any()
