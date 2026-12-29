@@ -481,7 +481,7 @@ fun JarvisScreen(
                     }
 
                     if (!wakeWordHeard) {
-                        val activation = Regex("тени|тень|тэн|тен")
+                        val activation = Regex("(?<![а-яё])(?:тени|тень|тэн|тен)(?![а-яё])")
                             .find(phrase.lowercase(Locale("ru", "RU")))
                         if (activation != null) {
                             wakeWordHeard = true
