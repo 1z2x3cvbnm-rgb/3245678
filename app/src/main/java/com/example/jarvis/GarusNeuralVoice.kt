@@ -50,7 +50,7 @@ class GarusNeuralVoice(private val context: Context) {
         onProgress("Устанавливаю встроенную голосовую модель…")
         installBundledModel()
         initialize()
-        onProgress("Нейросетевой голос Гаруса готов. Работает без интернета.")
+        onProgress("Нейросетевой голос Тени готов. Работает без интернета.")
     }
 
     @Synchronized
