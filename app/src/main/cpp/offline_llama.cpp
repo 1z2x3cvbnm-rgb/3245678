@@ -4,6 +4,7 @@
 #include <vector>
 #include <mutex>
 #include <algorithm>
+#include <thread>
 #include "llama.cpp/include/llama.h"
 
 #define LOG_TAG "GarusOfflineLLM"
