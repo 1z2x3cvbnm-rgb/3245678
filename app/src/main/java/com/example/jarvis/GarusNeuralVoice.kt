@@ -31,7 +31,8 @@ class GarusNeuralVoice(private val context: Context) {
     private val archive = File(context.cacheDir, "garus-dmitri-voice.tar.bz2")
     @Volatile private var engine: OfflineTts? = null
     val isModelDownloaded: Boolean
-        get() = File(root, "vits-piper-ru_RU-dmitri-medium/ru_RU-dmitri-medium.onnx").isFile
+        get() = File(root, "vits-piper-ru_RU-dmitri-medium/ru_RU-dmitri-medium.onnx").isFile &&
+            File(root, "vits-piper-ru_RU-dmitri-medium/tokens.txt").isFile
 
     val isReady: Boolean get() = engine != null
 
