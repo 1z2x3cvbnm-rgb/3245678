@@ -1,37 +1,56 @@
 package com.example.jarvis
 
 import android.app.ActivityManager
-import android.app.DownloadManager
 import android.content.Context
-import android.net.Uri
-import android.os.Environment
 import java.io.File
+import java.io.FileOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Downloads a GGUF model once and runs it locally through llama.cpp JNI.
- * The language model remains a separate download; the Russian neural voice is bundled in the APK. The runtime target is up to 4 GB, subject to Android memory management.
+ * Fully bundled local GGUF model. No network or DownloadManager is used.
+ * The APK contains Qwen3; first launch copies it into private app storage.
  */
 class OfflineLlm(private val context: Context) {
     private val modelFile: File
-        get() = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), MODEL_FILE)
+        get() = File(File(context.filesDir, "models"), MODEL_FILE)
 
-    fun isModelDownloaded(): Boolean = modelFile.exists() && modelFile.length() > MIN_MODEL_BYTES
-
-    fun downloadModel(): Long {
-        val request = DownloadManager.Request(Uri.parse(MODEL_URL))
-            .setTitle("Гарус — офлайн-модель")
-            .setDescription("Загрузка языковой модели Qwen3 1.7B")
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setAllowedOverMetered(true)
-            .setAllowedOverRoaming(false)
-            .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, MODEL_FILE)
-        val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        return manager.enqueue(request)
+    fun isModelDownloaded(): Boolean {
+        if (modelFile.isFile && modelFile.length() > MIN_MODEL_BYTES) return true
+        return runCatching {
+            context.assets.open(MODEL_FILE).use { it.read() >= 0 }
+        }.getOrDefault(false)
     }
 
-    /** Load model in the background before the first question, when voice mode is enabled. */
+    /** Copy the model bundled in the APK before initializing llama.cpp. */
+    private fun installBundledModel() {
+        if (modelFile.isFile && modelFile.length() > MIN_MODEL_BYTES) return
+        val modelDirectory = modelFile.parentFile ?: error("Не удалось определить каталог модели.")
+        modelDirectory.mkdirs()
+        val available = modelDirectory.usableSpace
+        if (available < MIN_MODEL_BYTES + MIN_INSTALL_RESERVE_BYTES) {
+            throw IllegalStateException("Для установки встроенной модели нужно освободить не менее 1,5 ГБ памяти телефона.")
+        }
+        val temporary = File(modelDirectory, "$MODEL_FILE.installing")
+        temporary.delete()
+        context.assets.open(MODEL_FILE).use { input ->
+            FileOutputStream(temporary).use { output -> input.copyTo(output, 1024 * 1024) }
+        }
+        if (temporary.length() <= MIN_MODEL_BYTES) {
+            temporary.delete()
+            throw IllegalStateException("Встроенная языковая модель неполная.")
+        }
+        if (modelFile.exists() && !modelFile.delete()) {
+            temporary.delete()
+            throw IllegalStateException("Не удалось заменить старую языковую модель.")
+        }
+        if (!temporary.renameTo(modelFile)) {
+            temporary.delete()
+            throw IllegalStateException("Не удалось сохранить языковую модель во внутреннюю память.")
+        }
+    }
+
+    /** Load model in the background before the first question. */
     suspend fun prepare() = withContext(Dispatchers.IO) {
         synchronized(modelLock) { ensureLoaded() }
     }
@@ -48,7 +67,7 @@ class OfflineLlm(private val context: Context) {
     }
 
     private fun ensureLoaded() {
-        if (!isModelDownloaded()) throw IllegalStateException("Офлайн-модель ещё не загружена.")
+        installBundledModel()
         if (!nativeReady) {
             val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             val memory = ActivityManager.MemoryInfo()
@@ -78,8 +97,8 @@ class OfflineLlm(private val context: Context) {
 
     companion object {
         const val MODEL_FILE = "Qwen3-1.7B-Q4_K_M.gguf"
-        const val MODEL_URL = "https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf"
         private const val MIN_MODEL_BYTES = 1_000_000_000L
+        private const val MIN_INSTALL_RESERVE_BYTES = 512L * 1024L * 1024L
         private const val MIN_FREE_MEMORY_BYTES = 1024L * 1024L * 1024L
         private const val MAX_HISTORY_CHARS = 900
         @Volatile private var nativeReady = false
