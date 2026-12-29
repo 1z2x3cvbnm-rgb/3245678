@@ -49,7 +49,7 @@ Java_com_example_jarvis_OfflineLlm_nativeLoad(JNIEnv * env, jobject, jstring pat
     }
 
     auto context_params = llama_context_default_params();
-    // Conservative context keeps the inference working set within the ~2 GB budget.
+    // Conservative context keeps the inference working set within the ~4 GB target budget.
     context_params.n_ctx = 2048;
     context_params.n_batch = 256;
     context_params.n_ubatch = 128;
