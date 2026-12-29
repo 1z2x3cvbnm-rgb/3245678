@@ -18,17 +18,15 @@ import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import kotlin.math.max
 
 /**
  * Fully local Russian neural voice based on the open Piper Dmitri model.
- * The voice model is downloaded only after the user explicitly taps the button.
+ * The complete voice archive is bundled in the APK and installed locally on first launch.
  */
 class GarusNeuralVoice(private val context: Context) {
     private val root = File(context.filesDir, "garus-neural-voice")
-    private val archive = File(context.cacheDir, "garus-dmitri-voice.tar.bz2")
+    private val archive = File(context.cacheDir, BUNDLED_ARCHIVE)
     @Volatile private var engine: OfflineTts? = null
     val isModelDownloaded: Boolean
         get() = File(root, "vits-piper-ru_RU-dmitri-medium/ru_RU-dmitri-medium.onnx").isFile &&
@@ -37,35 +35,31 @@ class GarusNeuralVoice(private val context: Context) {
     val isReady: Boolean get() = engine != null
 
     suspend fun prepareIfInstalled() = withContext(Dispatchers.IO) {
-        if (isModelDownloaded && engine == null) initialize()
+        installBundledModel()
+        if (engine == null) initialize()
     }
 
     suspend fun downloadAndPrepare(onProgress: (String) -> Unit) = withContext(Dispatchers.IO) {
-        if (!isModelDownloaded) {
-            root.mkdirs()
-            onProgress("Загружаю голос Дмитрий Medium (около 65 МБ)…")
-            val connection = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 20000
-                readTimeout = 60000
-                instanceFollowRedirects = true
-            }
-            try {
-                connection.connect()
-                if (connection.responseCode !in 200..299) {
-                    throw IllegalStateException("HTTP ${connection.responseCode}")
-                }
-                connection.inputStream.use { input ->
-                    FileOutputStream(archive).use { output -> input.copyTo(output) }
-                }
-            } finally {
-                connection.disconnect()
-            }
-            onProgress("Распаковываю голосовую модель…")
-            extractArchive()
-            archive.delete()
-        }
+        onProgress("Устанавливаю встроенную голосовую модель…")
+        installBundledModel()
         initialize()
         onProgress("Нейросетевой голос Гаруса готов. Работает без интернета.")
+    }
+
+    @Synchronized
+    private fun installBundledModel() {
+        if (isModelDownloaded) return
+        root.mkdirs()
+        if (!archive.isFile || archive.length() == 0L) {
+            context.assets.open(BUNDLED_ARCHIVE).use { input ->
+                FileOutputStream(archive).use { output -> input.copyTo(output) }
+            }
+        }
+        extractArchive()
+        archive.delete()
+        if (!isModelDownloaded) {
+            throw IllegalStateException("Встроенная голосовая модель повреждена или неполная.")
+        }
     }
 
     private fun extractArchive() {
@@ -196,7 +190,6 @@ class GarusNeuralVoice(private val context: Context) {
     }
 
     companion object {
-        const val MODEL_URL =
-            "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-dmitri-medium.tar.bz2"
+        const val BUNDLED_ARCHIVE = "garus-dmitri-voice.tar.bz2"
     }
 }
