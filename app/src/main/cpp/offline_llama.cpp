@@ -70,6 +70,21 @@ Java_com_example_jarvis_OfflineLlm_nativeGenerate(JNIEnv * env, jobject, jstring
 
     const char * raw = env->GetStringUTFChars(input, nullptr);
     if (!raw) return env->NewStringUTF("");
+    std::string user_input(raw);
+    env->ReleaseStringUTFChars(input, raw);
+
+    const std::string deep_marker = " /think";
+    const std::string fast_marker = " /no_think";
+    bool deep_reasoning = false;
+    if (user_input.size() >= deep_marker.size() &&
+        user_input.compare(user_input.size() - deep_marker.size(), deep_marker.size(), deep_marker) == 0) {
+        deep_reasoning = true;
+        user_input.erase(user_input.size() - deep_marker.size());
+    } else if (user_input.size() >= fast_marker.size() &&
+        user_input.compare(user_input.size() - fast_marker.size(), fast_marker.size(), fast_marker) == 0) {
+        user_input.erase(user_input.size() - fast_marker.size());
+    }
+
     std::string prompt =
         "<|im_start|>system\nТы Гарус — персональный русскоязычный помощник пользователя. "
         "Отвечай естественно, точно и доброжелательно. Используй историю диалога, помни имена "
@@ -77,10 +92,9 @@ Java_com_example_jarvis_OfflineLlm_nativeGenerate(JNIEnv * env, jobject, jstring
         "Сначала дай прямой полезный ответ. Если задача требует текущих данных или доступа к "
         "приложению, честно скажи о необходимости соответствующего инструмента. "
         "Обычно отвечай 2-5 предложениями. Для обычных запросов не трать время на длинные "
-        "рассуждения. /no_think<|im_end|>\n"
-        "<|im_start|>user\n" + std::string(raw) +
+        "рассуждения. " + std::string(deep_reasoning ? "/think" : "/no_think") +
+        "<|im_end|>\n<|im_start|>user\n" + user_input +
         "<|im_end|>\n<|im_start|>assistant\n";
-    env->ReleaseStringUTFChars(input, raw);
 
     const int32_t needed = -llama_tokenize(g_vocab, prompt.c_str(),
         static_cast<int32_t>(prompt.size()), nullptr, 0, true, true);
@@ -127,7 +141,7 @@ Java_com_example_jarvis_OfflineLlm_nativeGenerate(JNIEnv * env, jobject, jstring
 
     std::string answer;
     int32_t position = token_count;
-    const int max_generation_tokens = prompt.find("/think") != std::string::npos ? 192 : 80;
+    const int max_generation_tokens = deep_reasoning ? 192 : 80;
     for (int i = 0; i < max_generation_tokens && position < 2048; ++i) {
         llama_token token = llama_sampler_sample(sampler, g_context, -1);
         if (llama_vocab_is_eog(g_vocab, token)) break;
