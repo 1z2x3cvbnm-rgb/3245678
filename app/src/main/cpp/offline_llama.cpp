@@ -37,6 +37,8 @@ Java_com_example_jarvis_OfflineLlm_nativeLoad(JNIEnv * env, jobject, jstring pat
 
     auto model_params = llama_model_default_params();
     model_params.n_gpu_layers = 0;
+    model_params.use_mmap = true;
+    model_params.use_mlock = false;
     g_model = llama_model_load_from_file(file, model_params);
     env->ReleaseStringUTFChars(path, file);
 
@@ -46,9 +48,10 @@ Java_com_example_jarvis_OfflineLlm_nativeLoad(JNIEnv * env, jobject, jstring pat
     }
 
     auto context_params = llama_context_default_params();
-    context_params.n_ctx = 1536;
-    context_params.n_batch = 192;
-    context_params.n_ubatch = 96;
+    // Conservative context keeps the inference working set within the ~2 GB budget.
+    context_params.n_ctx = 1024;
+    context_params.n_batch = 128;
+    context_params.n_ubatch = 64;
     g_context = llama_init_from_model(g_model, context_params);
     if (!g_context) {
         LOGE("Unable to create inference context");
@@ -56,7 +59,9 @@ Java_com_example_jarvis_OfflineLlm_nativeLoad(JNIEnv * env, jobject, jstring pat
         return JNI_FALSE;
     }
 
-    llama_set_n_threads(g_context, 4, 6);
+    const unsigned int detected = std::thread::hardware_concurrency();
+    const int cpu_threads = static_cast<int>(std::max(2u, std::min(4u, detected == 0 ? 4u : detected)));
+    llama_set_n_threads(g_context, cpu_threads, cpu_threads);
     g_vocab = llama_model_get_vocab(g_model);
     return JNI_TRUE;
 }
@@ -100,7 +105,7 @@ Java_com_example_jarvis_OfflineLlm_nativeGenerate(JNIEnv * env, jobject, jstring
 
     const int32_t needed = -llama_tokenize(g_vocab, prompt.c_str(),
         static_cast<int32_t>(prompt.size()), nullptr, 0, true, true);
-    if (needed <= 0 || needed > 1400) {
+    if (needed <= 0 || needed > 900) {
         return env->NewStringUTF("Запрос слишком длинный для локальной модели.");
     }
 
@@ -143,8 +148,8 @@ Java_com_example_jarvis_OfflineLlm_nativeGenerate(JNIEnv * env, jobject, jstring
 
     std::string answer;
     int32_t position = token_count;
-    const int max_generation_tokens = deep_reasoning ? 112 : 56;
-    for (int i = 0; i < max_generation_tokens && position < 2048; ++i) {
+    const int max_generation_tokens = deep_reasoning ? 80 : 40;
+    for (int i = 0; i < max_generation_tokens && position < 1024; ++i) {
         llama_token token = llama_sampler_sample(sampler, g_context, -1);
         if (llama_vocab_is_eog(g_vocab, token)) break;
 
