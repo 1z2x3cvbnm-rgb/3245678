@@ -37,6 +37,20 @@ jobs:
           "$SDKMANAGER" "platforms;android-35" "cmake;3.31.6" "ndk;29.0.14206865"
           git clone --depth 1 https://github.com/ggml-org/llama.cpp.git app/src/main/cpp/llama.cpp
 
+      - name: Add Sherpa-ONNX Android native libraries
+        run: |
+          mkdir -p /tmp/sherpa-android app/src/main/jniLibs/arm64-v8a
+          curl --fail --location --retry 5 --retry-delay 2 \\
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-android.tar.bz2 \\
+            --output /tmp/sherpa-onnx-android.tar.bz2
+          tar -xjf /tmp/sherpa-onnx-android.tar.bz2 -C /tmp/sherpa-android
+          find /tmp/sherpa-android -type f -path '*/jniLibs/arm64-v8a/*.so' \\
+            -exec cp -v {} app/src/main/jniLibs/arm64-v8a/ \\
+            \\
+          test -s app/src/main/jniLibs/arm64-v8a/libsherpa-onnx-jni.so
+          echo "Sherpa-ONNX ARM64 libraries bundled:"
+          ls -lh app/src/main/jniLibs/arm64-v8a
+
       - name: Bundle all offline AI and speech models
         run: |
           mkdir -p app/src/main/assets
@@ -73,6 +87,7 @@ jobs:
           unzip -l "$APK" | grep -q "assets/Qwen3-1.7B-Q4_K_M.gguf"
           unzip -l "$APK" | grep -q "assets/garus-dmitri-voice.bin"
           unzip -l "$APK" | grep -q "assets/vosk-model-small-ru-0.22/am/final.mdl"
+          unzip -l "$APK" | grep -q "lib/arm64-v8a/libsherpa-onnx-jni.so"
           unzip -t "$APK" | tail -n 2
           ls -lh "$APK"
 
