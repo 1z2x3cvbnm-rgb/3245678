@@ -47,6 +47,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var onPartialRecognized: ((String) -> Unit)? = null
     private var onSpeechState: ((String) -> Unit)? = null
     private var backgroundStartPending = false
+    private val commandEngine by lazy(LazyThreadSafetyMode.NONE) { JarvisCommandEngine(this) }
 
     private val micPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -201,7 +202,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun executeCommand(raw: String): String? =
-        JarvisCommandEngine(this).execute(raw)
+        commandEngine.execute(raw)
 
     override fun onDestroy() {
         offlineSpeech.stop()
@@ -237,6 +238,15 @@ fun JarvisScreen(
     val installedApps = remember { GarusAppAccess.installedApps(context) }
     var selectedApps by remember { mutableStateOf(GarusAppAccess.selectedPackages(context)) }
     var showAppAccessSettings by remember { mutableStateOf(false) }
+    // Load the native model away from the UI thread so the first reply is faster.
+    LaunchedEffect(modelReady) {
+        if (modelReady) {
+            modelMessage = "Подготавливаю локальную модель…"
+            val warmup = runCatching { withContext(Dispatchers.IO) { offlineLlm.prepare() } }
+            modelMessage = if (warmup.isSuccess) "Локальная модель готова к быстрым ответам."
+                else "Модель загружена, но не запустилась: ${warmup.exceptionOrNull()?.message ?: "ошибка памяти"}"
+        }
+    }
     LaunchedEffect(downloadId) {
         val id = downloadId ?: return@LaunchedEffect
         val manager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
@@ -352,7 +362,7 @@ fun JarvisScreen(
                     modelMessage = "Гарус обрабатывает запрос локально…"
                     val history = lines.dropLast(1).takeLast(6).joinToString("\n") { line ->
                         (if (line.from == "Вы") "Пользователь" else "Гарус") + ": " + line.text
-                    }.takeLast(1500)
+                    }.takeLast(900)
                     val normalizedPrompt = text.lowercase()
                     val deepReasoning = text.length > 140 || listOf(
                         "объясни", "почему", "сравни", "проанализируй", "разбери",
