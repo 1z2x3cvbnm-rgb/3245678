@@ -187,24 +187,25 @@ class VoskOfflineRecognizer(context: Context) {
         for (source in sources) {
             var candidate: AudioRecord? = null
             try {
-                candidate = AudioRecord(
+                val opened = AudioRecord(
                     source,
                     SAMPLE_RATE,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
                     bufferBytes
                 )
-                if (candidate.state != AudioRecord.STATE_INITIALIZED) {
+                candidate = opened
+                if (opened.state != AudioRecord.STATE_INITIALIZED) {
                     throw IllegalStateException("AudioRecord не инициализировался для источника $source.")
                 }
 
-                candidate.startRecording()
-                if (candidate.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                opened.startRecording()
+                if (opened.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
                     throw IllegalStateException("Android не перевёл микрофон в режим записи.")
                 }
 
                 android.util.Log.i(TAG, "AudioRecord started; source=$source, buffer=$bufferBytes")
-                return candidate
+                return opened
             } catch (error: Throwable) {
                 lastFailure = error
                 runCatching { candidate?.stop() }
