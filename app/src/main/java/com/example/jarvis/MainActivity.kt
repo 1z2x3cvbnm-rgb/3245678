@@ -193,6 +193,8 @@ fun JarvisScreen(
     val installedApps = remember { GarusAppAccess.installedApps(context) }
     var selectedApps by remember { mutableStateOf(GarusAppAccess.selectedPackages(context)) }
     var showAppAccessSettings by remember { mutableStateOf(false) }
+    var adultMode by remember { mutableStateOf(prefs.getBoolean("adult_mode_enabled", false)) }
+    var showAdultConfirmation by remember { mutableStateOf(false) }
 
     LaunchedEffect(downloadId) {
         val id = downloadId ?: return@LaunchedEffect
@@ -226,6 +228,11 @@ fun JarvisScreen(
     var asrStatus by remember { mutableStateOf("Голосовой режим выключен.") }
     var asrPartial by remember { mutableStateOf("") }
     val lines = remember { mutableStateListOf(ChatLine("Гарус", "Здравствуйте. Я Гарус. Чем могу помочь?")) }
+    val chatListState = androidx.compose.foundation.lazy.rememberLazyListState()
+
+    LaunchedEffect(lines.size) {
+        if (lines.isNotEmpty()) chatListState.animateScrollToItem(lines.lastIndex)
+    }
 
     fun say(text: String) {
         stopListening()
@@ -300,7 +307,9 @@ fun JarvisScreen(
                 val isSearch = text.lowercase().startsWith("найди ") ||
                     text.lowercase().startsWith("поищи ") ||
                     text.lowercase().startsWith("поиск ")
-                val answer = if (offlineLlm.isModelDownloaded()) {
+                val answer = if (adultMode && !offlineLlm.isModelDownloaded()) {
+                    "Для режима 18+ сначала скачай локальную модель Qwen3 кнопкой «Скачать модель». Этот режим использует только обработку на устройстве."
+                } else if (offlineLlm.isModelDownloaded()) {
                     modelMessage = "Гарус обрабатывает запрос локально…"
                     val history = lines.dropLast(1).takeLast(6).joinToString("\n") { line ->
                         (if (line.from == "Вы") "Пользователь" else "Гарус") + ": " + line.text
@@ -311,7 +320,7 @@ fun JarvisScreen(
                         "составь план", "спланируй", "реши задачу", "докажи",
                         "пошагово", "в чём разница", "какие причины"
                     ).any { normalizedPrompt.contains(it) }
-                    offlineLlm.reply(text, history, deepReasoning)
+                    offlineLlm.reply(text, history, deepReasoning, adultMode)
                 } else if (!JarvisApi.canUseConfiguredServer()) {
                     if (isSearch) {
                         "Интернет-поиск не настроен. Укажи адрес своего сервера или подключи локальную модель."
@@ -438,9 +447,9 @@ fun JarvisScreen(
         surface = Color(0xFF101F32)
     )) {
         Scaffold(containerColor = Color(0xFF07111F)) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
-                Text("ГАРУС", style = MaterialTheme.typography.headlineMedium, color = Color(0xFF71D5FF))
-                Text("Персональный голосовой помощник", color = Color.LightGray)
+            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 10.dp, vertical = 7.dp)) {
+                Text("ГАРУС", style = MaterialTheme.typography.titleLarge, color = Color(0xFF71D5FF))
+                Text("Персональный голосовой помощник", color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -476,15 +485,15 @@ fun JarvisScreen(
                     animationSpec = infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
                     label = "glow"
                 )
-                Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().padding(vertical = 2.dp), contentAlignment = Alignment.Center) {
                     Box(
-                        Modifier.size(104.dp * glow).background(
+                        Modifier.size(62.dp * glow).background(
                             Color(0xFF0D4770).copy(alpha = if (voiceMode) 0.55f else 0.28f),
                             CircleShape
                         ).border(1.dp, Color(0xFF54CFFF).copy(alpha = glow), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("Г", color = Color(0xFF9BE7FF), style = MaterialTheme.typography.headlineLarge)
+                        Text("Г", color = Color(0xFF9BE7FF), style = MaterialTheme.typography.titleLarge)
                     }
                 }
                 Text(
@@ -500,17 +509,29 @@ fun JarvisScreen(
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
-                Spacer(Modifier.height(8.dp))
-                LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(if (adultMode) "Режим 18+ включён" else "Режим 18+ выключен", color = if (adultMode) Color(0xFFFFB36B) else Color.LightGray, style = MaterialTheme.typography.labelSmall)
+                    Switch(
+                        checked = adultMode,
+                        onCheckedChange = { enabled ->
+                            if (enabled) showAdultConfirmation = true else {
+                                adultMode = false
+                                prefs.edit().putBoolean("adult_mode_enabled", false).apply()
+                            }
+                        }
+                    )
+                }
+                Spacer(Modifier.height(3.dp))
+                LazyColumn(state = chatListState, modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(lines) { line ->
                         val isJarvis = line.from == "Гарус"
                         Column(
                             Modifier.fillMaxWidth().background(
                                 if (isJarvis) Color(0xFF10263B) else Color(0xFF1A3448),
                                 RoundedCornerShape(14.dp)
-                            ).padding(12.dp)
+                            ).padding(8.dp)
                         ) {
-                            Text(line.from, color = Color(0xFF71D5FF), style = MaterialTheme.typography.labelMedium)
+                            Text(line.from, color = Color(0xFF71D5FF), style = MaterialTheme.typography.labelSmall)
                             Text(line.text, color = Color.White)
                         }
                     }
@@ -522,63 +543,68 @@ fun JarvisScreen(
                         value = input, onValueChange = { input = it },
                         modifier = Modifier.weight(1f),
                         placeholder = { Text("Скажи или напиши команду…") },
-                        maxLines = 3
+                        maxLines = 2,
+                        textStyle = MaterialTheme.typography.bodySmall
                     )
                     IconButton(onClick = { addUser(input) }, enabled = input.isNotBlank()) {
                         Icon(Icons.Default.Send, contentDescription = "Отправить", tint = Color(0xFF71D5FF))
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = {
-                        if (backgroundMode) {
-                            stopBackground()
-                            backgroundMode = false
-                        } else {
-                            if (voiceMode) {
-                                voiceMode = false
-                                wakeWordHeard = false
-                                listening = false
-                                stopListening()
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            if (backgroundMode) {
+                                stopBackground()
+                                backgroundMode = false
+                            } else {
+                                if (voiceMode) {
+                                    voiceMode = false
+                                    wakeWordHeard = false
+                                    listening = false
+                                    stopListening()
+                                }
+                                startBackground()
+                                backgroundMode = true
                             }
-                            startBackground()
-                            backgroundMode = true
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().height(50.dp)
-                ) {
-                    Text(if (backgroundMode) "ОСТАНОВИТЬ ФОНОВЫЙ РЕЖИМ" else "ВКЛЮЧИТЬ ФОНОВЫЙ РЕЖИМ")
+                        },
+                        modifier = Modifier.weight(1f).height(34.dp),
+                        contentPadding = PaddingValues(horizontal = 3.dp, vertical = 0.dp)
+                    ) {
+                        Text(if (backgroundMode) "Фон: выкл." else "Фон: вкл.", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            context.startActivity(
+                                Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        },
+                        modifier = Modifier.weight(1f).height(34.dp),
+                        contentPadding = PaddingValues(horizontal = 3.dp, vertical = 0.dp)
+                    ) {
+                        Text("Служба", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { showAppAccessSettings = true },
+                        modifier = Modifier.weight(1f).height(34.dp),
+                        contentPadding = PaddingValues(horizontal = 3.dp, vertical = 0.dp)
+                    ) {
+                        Text("Приложения", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
                 }
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = {
-                        context.startActivity(
-                            Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) {
-                    Text("НАСТРОИТЬ УПРАВЛЕНИЕ ТЕЛЕФОНОМ")
-                }
+                Spacer(Modifier.height(3.dp))
                 Text(
-                    "Для нажатий по экрану, прокрутки и ввода текста включите службу Гаруса в специальных возможностях Android.",
+                    "Для управления экраном включи службу Android и отметь нужные приложения.",
                     color = Color.LightGray,
-                    style = MaterialTheme.typography.bodySmall
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1
                 )
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = { showAppAccessSettings = true },
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) {
-                    Text("ВЫБРАТЬ ПРИЛОЖЕНИЯ ДЛЯ УПРАВЛЕНИЯ")
-                }
-                Text(
-                    "Действия с содержимым экрана разрешены только для выбранных приложений.",
-                    color = Color.LightGray,
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(3.dp))
                 Button(
                     onClick = {
                         if (voiceMode) {
@@ -594,19 +620,41 @@ fun JarvisScreen(
                             voiceMode = true
                             wakeWordHeard = false
                             onVoiceModeStarted()
-                            // Start Russian ASR immediately. Never make the microphone
-                            // wait for the 1.28 GB Qwen model to load into RAM.
                             beginJarvisListening()
                         }
                     },
-                    modifier = Modifier.fillMaxWidth().height(58.dp),
-                    shape = CircleShape
+                    modifier = Modifier.fillMaxWidth().height(40.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                 ) {
-                    Icon(Icons.Default.Mic, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (voiceMode) "ВЫКЛЮЧИТЬ ГОЛОСОВОЙ РЕЖИМ" else "АКТИВИРОВАТЬ ГАРУСА")
+                    Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        if (voiceMode) "ВЫКЛЮЧИТЬ ГОЛОСОВОЙ РЕЖИМ" else "АКТИВИРОВАТЬ ГАРУСА",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1
+                    )
                 }
             }
+        }
+        if (showAdultConfirmation) {
+            AlertDialog(
+                onDismissRequest = { showAdultConfirmation = false },
+                title = { Text("Подтверждение режима 18+") },
+                text = {
+                    Text("Подтверди, что тебе исполнилось 18 лет. Режим предназначен для художественных историй только о вымышленных совершеннолетних персонажах и при взаимном согласии. Запросы о несовершеннолетних, реальных людях или сексуальном насилии не поддерживаются. Подтверждение возраста выполняется самостоятельно и не является проверкой личности.")
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        adultMode = true
+                        prefs.edit().putBoolean("adult_mode_enabled", true).apply()
+                        showAdultConfirmation = false
+                    }) { Text("Мне есть 18 лет") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showAdultConfirmation = false }) { Text("Отмена") }
+                }
+            )
         }
         if (showAppAccessSettings) {
             AlertDialog(
