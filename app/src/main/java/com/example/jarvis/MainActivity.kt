@@ -233,39 +233,20 @@ fun JarvisScreen(
     val offlineLlm = remember { OfflineLlm(context) }
     DisposableEffect(offlineLlm) { onDispose { offlineLlm.close() } }
     var modelReady by remember { mutableStateOf(offlineLlm.isModelDownloaded()) }
-    var downloadId by remember { mutableStateOf<Long?>(null) }
-    var modelMessage by remember { mutableStateOf("") }
+    var modelMessage by remember { mutableStateOf("Встроенная языковая модель Гаруса проверяется…") }
     val installedApps = remember { GarusAppAccess.installedApps(context) }
     var selectedApps by remember { mutableStateOf(GarusAppAccess.selectedPackages(context)) }
     var showAppAccessSettings by remember { mutableStateOf(false) }
-    // Load the native model away from the UI thread so the first reply is faster.
-    LaunchedEffect(modelReady) {
+    // The GGUF is bundled in the APK and copied into private storage on first launch.
+    LaunchedEffect(Unit) {
+        modelReady = offlineLlm.isModelDownloaded()
         if (modelReady) {
-            modelMessage = "Подготавливаю локальную модель…"
+            modelMessage = "Устанавливаю встроенную офлайн-модель…"
             val warmup = runCatching { withContext(Dispatchers.IO) { offlineLlm.prepare() } }
-            modelMessage = if (warmup.isSuccess) "Локальная модель готова к быстрым ответам."
-                else "Модель загружена, но не запустилась: ${warmup.exceptionOrNull()?.message ?: "ошибка памяти"}"
-        }
-    }
-    LaunchedEffect(downloadId) {
-        val id = downloadId ?: return@LaunchedEffect
-        val manager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
-        while (downloadId == id) {
-            val cursor = manager.query(android.app.DownloadManager.Query().setFilterById(id))
-            var status = -1
-            cursor?.use { if (it.moveToFirst()) status = it.getInt(it.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_STATUS)) }
-            when (status) {
-                android.app.DownloadManager.STATUS_SUCCESSFUL -> {
-                    modelReady = offlineLlm.isModelDownloaded()
-                    modelMessage = if (modelReady) "Офлайн-модель Гаруса загружена. Интернет для диалога больше не нужен." else "Файл модели загружен не полностью."
-                    downloadId = null
-                }
-                android.app.DownloadManager.STATUS_FAILED -> {
-                    modelMessage = "Не удалось загрузить модель. Проверьте подключение и свободное место."
-                    downloadId = null
-                }
-            }
-            if (downloadId == id) delay(1500)
+            modelMessage = if (warmup.isSuccess) "Встроенная офлайн-модель готова. Интернет не требуется."
+                else "Не удалось запустить встроенную модель: ${warmup.exceptionOrNull()?.message ?: "ошибка памяти"}"
+        } else {
+            modelMessage = "В APK отсутствует языковая модель. Эта сборка не является полностью автономной."
         }
     }
     var input by remember { mutableStateOf("") }
@@ -506,33 +487,15 @@ fun JarvisScreen(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            if (modelReady) "Офлайн-ИИ: готов" else if (downloadId != null) "Загрузка модели…" else "Офлайн-ИИ: не установлен",
+                            if (modelReady) "Офлайн-ИИ: встроен в APK" else "Офлайн-ИИ: модель отсутствует",
                             color = if (modelReady) Color(0xFF75D69A) else Color.LightGray,
                             style = MaterialTheme.typography.labelMedium
                         )
                         Text("Русское распознавание: встроено, офлайн", color = Color(0xFF75D69A), style = MaterialTheme.typography.bodySmall)
                         if (modelMessage.isNotBlank()) Text(modelMessage, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                     }
-                    if (!modelReady) {
-                        OutlinedButton(
-                            onClick = {
-                                try {
-                                    downloadId = offlineLlm.downloadModel()
-                                    modelMessage = "Загрузка Qwen3 1.7B, около 1,28 ГБ. Рекомендуется Wi-Fi."
-                                } catch (e: Exception) {
-                                    modelMessage = "Не удалось начать загрузку: " + (e.message ?: "ошибка")
-                                }
-                            },
-                            enabled = downloadId == null
-                        ) { Text("Скачать модель") }
-                    }
                     if (voiceModelStatus.isNotBlank()) {
                         Text(voiceModelStatus, color = if (voiceModelReady) Color(0xFF75D69A) else Color.LightGray, style = MaterialTheme.typography.bodySmall)
-                    }
-                    if (!voiceModelReady) {
-                        OutlinedButton(onClick = downloadVoice) {
-                            Text("Установить встроенный голос")
-                        }
                     }
                 }
                 Spacer(Modifier.height(10.dp))
