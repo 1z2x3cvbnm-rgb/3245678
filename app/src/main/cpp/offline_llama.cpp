@@ -150,7 +150,7 @@ Java_com_example_jarvis_OfflineLlm_nativeGenerate(JNIEnv * env, jobject, jstring
     std::string answer;
     int32_t position = token_count;
     const int max_generation_tokens = deep_reasoning ? 80 : 40;
-    for (int i = 0; i < max_generation_tokens && position < 2048; ++i) {
+    for (int i = 0; i < max_generation_tokens && position < 4096; ++i) {
         llama_token token = llama_sampler_sample(sampler, g_context, -1);
         if (llama_vocab_is_eog(g_vocab, token)) break;
 
