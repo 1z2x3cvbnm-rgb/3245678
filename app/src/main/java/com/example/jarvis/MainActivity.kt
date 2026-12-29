@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -620,7 +621,7 @@ fun JarvisScreen(
                             ).padding(8.dp)
                         ) {
                             Text(line.from, color = Color(0xFF71D5FF), style = MaterialTheme.typography.labelSmall)
-                            Text(line.text, color = Color.White)
+                            Text(line.text, color = Color.White, style = MaterialTheme.typography.bodySmall.copy(fontSize = 14.sp))
                         }
                     }
                 }
@@ -630,9 +631,9 @@ fun JarvisScreen(
                     OutlinedTextField(
                         value = input, onValueChange = { input = it },
                         modifier = Modifier.weight(1f),
-                        placeholder = { Text("Скажи или напиши команду…") },
+                        placeholder = { Text("Скажи или напиши команду…", style = MaterialTheme.typography.bodySmall.copy(fontSize = 14.sp)) },
                         maxLines = 2,
-                        textStyle = MaterialTheme.typography.bodySmall
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 14.sp)
                     )
                     IconButton(onClick = { addUser(input) }, enabled = input.isNotBlank()) {
                         Icon(Icons.Default.Send, contentDescription = "Отправить", tint = Color(0xFF71D5FF))
