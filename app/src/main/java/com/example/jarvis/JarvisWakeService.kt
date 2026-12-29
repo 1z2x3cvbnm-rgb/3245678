@@ -63,7 +63,7 @@ class JarvisWakeService : Service() {
                     executeRecognizedCommand(inlineCommand)
                 } else {
                     expectingCommand = true
-                    updateNotification("Тень активирован. Ожидаю команду.")
+                    updateNotification("Тень активирована. Ожидаю команду.")
                     postWakeNotification()
                 }
             }
@@ -111,7 +111,7 @@ class JarvisWakeService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Тень активен")
+            .setContentTitle("Тень активна")
             .setContentText(text)
             .setContentIntent(pending)
             .setOngoing(true)
@@ -127,7 +127,7 @@ class JarvisWakeService : Service() {
     private fun postWakeNotification() {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Тень услышал ключевое слово")
+            .setContentTitle("Тень услышала ключевое слово")
             .setContentText("Скажите команду.")
             .setAutoCancel(true)
             .build()
@@ -137,7 +137,7 @@ class JarvisWakeService : Service() {
     private fun postCommandNotification(command: String, result: String) {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Тень обработал команду")
+            .setContentTitle("Тень обработала команду")
             .setContentText(result.take(180))
             .setStyle(NotificationCompat.BigTextStyle().bigText("$command\n$result"))
             .setContentIntent(
