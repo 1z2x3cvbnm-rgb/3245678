@@ -35,14 +35,14 @@ class OfflineLlm(private val context: Context) {
         synchronized(modelLock) { ensureLoaded() }
     }
 
-    suspend fun reply(prompt: String, history: String = "", deepReasoning: Boolean = false, adultMode: Boolean = false): String = withContext(Dispatchers.IO) {
+    suspend fun reply(prompt: String, history: String = "", deepReasoning: Boolean = false): String = withContext(Dispatchers.IO) {
         synchronized(modelLock) {
             ensureLoaded()
             val contextualPrompt = if (history.isBlank()) prompt else {
                 "Предыдущие сообщения диалога:\\n$history\\n\\nТекущий запрос пользователя:\\n$prompt"
             }
             val reasoningMode = if (deepReasoning) " /think" else " /no_think"
-            nativeGenerate(contextualPrompt + reasoningMode, adultMode)
+            nativeGenerate(contextualPrompt + reasoningMode)
         }
     }
 
@@ -66,7 +66,7 @@ class OfflineLlm(private val context: Context) {
     }
 
     private external fun nativeLoad(path: String): Boolean
-    private external fun nativeGenerate(prompt: String, adultMode: Boolean): String
+    private external fun nativeGenerate(prompt: String): String
     private external fun nativeUnload()
 
     companion object {

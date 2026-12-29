@@ -193,8 +193,6 @@ fun JarvisScreen(
     val installedApps = remember { GarusAppAccess.installedApps(context) }
     var selectedApps by remember { mutableStateOf(GarusAppAccess.selectedPackages(context)) }
     var showAppAccessSettings by remember { mutableStateOf(false) }
-    var adultMode by remember { mutableStateOf(prefs.getBoolean("adult_mode_enabled", false)) }
-    var showAdultConfirmation by remember { mutableStateOf(false) }
     LaunchedEffect(downloadId) {
         val id = downloadId ?: return@LaunchedEffect
         val manager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
@@ -306,9 +304,7 @@ fun JarvisScreen(
                 val isSearch = text.lowercase().startsWith("найди ") ||
                     text.lowercase().startsWith("поищи ") ||
                     text.lowercase().startsWith("поиск ")
-                val answer = if (adultMode && !offlineLlm.isModelDownloaded()) {
-                    "Для режима 18+ сначала скачай локальную модель Qwen3 кнопкой «Скачать модель». Этот режим использует только обработку на устройстве."
-                } else if (offlineLlm.isModelDownloaded()) {
+                val answer = if (offlineLlm.isModelDownloaded()) {
                     modelMessage = "Гарус обрабатывает запрос локально…"
                     val history = lines.dropLast(1).takeLast(6).joinToString("\n") { line ->
                         (if (line.from == "Вы") "Пользователь" else "Гарус") + ": " + line.text
@@ -319,7 +315,7 @@ fun JarvisScreen(
                         "составь план", "спланируй", "реши задачу", "докажи",
                         "пошагово", "в чём разница", "какие причины"
                     ).any { normalizedPrompt.contains(it) }
-                    offlineLlm.reply(text, history, deepReasoning, adultMode)
+                    offlineLlm.reply(text, history, deepReasoning)
                 } else if (!JarvisApi.canUseConfiguredServer()) {
                     if (isSearch) {
                         "Интернет-поиск не настроен. Укажи адрес своего сервера или подключи локальную модель."
@@ -508,18 +504,6 @@ fun JarvisScreen(
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(if (adultMode) "Режим 18+ включён" else "Режим 18+ выключен", color = if (adultMode) Color(0xFFFFB36B) else Color.LightGray, style = MaterialTheme.typography.labelSmall)
-                    Switch(
-                        checked = adultMode,
-                        onCheckedChange = { enabled ->
-                            if (enabled) showAdultConfirmation = true else {
-                                adultMode = false
-                                prefs.edit().putBoolean("adult_mode_enabled", false).apply()
-                            }
-                        }
-                    )
-                }
                 Spacer(Modifier.height(3.dp))
                 LazyColumn(state = chatListState, modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(lines) { line ->
@@ -635,25 +619,6 @@ fun JarvisScreen(
                     )
                 }
             }
-        }
-        if (showAdultConfirmation) {
-            AlertDialog(
-                onDismissRequest = { showAdultConfirmation = false },
-                title = { Text("Подтверждение режима 18+") },
-                text = {
-                    Text("Подтверди, что тебе исполнилось 18 лет. Режим предназначен для художественных историй только о вымышленных совершеннолетних персонажах и при взаимном согласии. Запросы о несовершеннолетних, реальных людях или сексуальном насилии не поддерживаются. Подтверждение возраста выполняется самостоятельно и не является проверкой личности.")
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        adultMode = true
-                        prefs.edit().putBoolean("adult_mode_enabled", true).apply()
-                        showAdultConfirmation = false
-                    }) { Text("Мне есть 18 лет") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showAdultConfirmation = false }) { Text("Отмена") }
-                }
-            )
         }
         if (showAppAccessSettings) {
             AlertDialog(

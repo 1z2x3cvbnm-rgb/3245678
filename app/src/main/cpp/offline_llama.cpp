@@ -62,7 +62,7 @@ Java_com_example_jarvis_OfflineLlm_nativeLoad(JNIEnv * env, jobject, jstring pat
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_example_jarvis_OfflineLlm_nativeGenerate(JNIEnv * env, jobject, jstring input, jboolean adult_mode) {
+Java_com_example_jarvis_OfflineLlm_nativeGenerate(JNIEnv * env, jobject, jstring input) {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!g_model || !g_context || !g_vocab) {
         return env->NewStringUTF("Локальная модель ещё не загружена.");
@@ -85,24 +85,13 @@ Java_com_example_jarvis_OfflineLlm_nativeGenerate(JNIEnv * env, jobject, jstring
         user_input.erase(user_input.size() - fast_marker.size());
     }
 
-    const std::string regular_system =
+    const std::string system_prompt =
         "Ты Гарус — персональный русскоязычный помощник пользователя. "
         "Отвечай естественно, точно и доброжелательно. Используй историю диалога, помни имена "
         "и факты из неё, не выдумывай выполненные действия, настройки или доступ к телефону. "
         "Сначала дай прямой полезный ответ. Если задача требует текущих данных или доступа к "
         "приложению, честно скажи о необходимости соответствующего инструмента. "
         "Обычно отвечай 2-5 предложениями. Для обычных запросов не трать время на длинные рассуждения.";
-    const std::string adult_system =
-        "Ты Гарус, литературный автор для совершеннолетней аудитории в режиме 18+. "
-        "Можешь создавать зрелую романтическую, чувственную и эротическую художественную прозу "
-        "с откровенным описанием интимности между вымышленными взрослыми персонажами, которым всем "
-        "явно исполнилось 18 лет. Всегда соблюдай добровольное взаимное согласие, уважение границ "
-        "и возможность отказаться. Не создавай сексуальный контент с несовершеннолетними или "
-        "персонажами неопределённого возраста, реальными людьми, родственниками, принуждением, "
-        "сексуальным насилием или эксплуатацией. Не романтизируй отсутствие согласия. Если запрос "
-        "нарушает эти ограничения, кратко откажи и предложи безопасную взрослую художественную альтернативу. "
-        "Не добавляй моральных лекций к допустимой художественной сцене; следуй жанру и стилю запроса.";
-    const std::string system_prompt = adult_mode == JNI_TRUE ? adult_system : regular_system;
     std::string prompt =
         "<|im_start|>system\n" + system_prompt + " " +
         std::string(deep_reasoning ? "/think" : "/no_think") +
@@ -154,7 +143,7 @@ Java_com_example_jarvis_OfflineLlm_nativeGenerate(JNIEnv * env, jobject, jstring
 
     std::string answer;
     int32_t position = token_count;
-    const int max_generation_tokens = adult_mode == JNI_TRUE ? 112 : (deep_reasoning ? 112 : 56);
+    const int max_generation_tokens = deep_reasoning ? 112 : 56;
     for (int i = 0; i < max_generation_tokens && position < 2048; ++i) {
         llama_token token = llama_sampler_sample(sampler, g_context, -1);
         if (llama_vocab_is_eog(g_vocab, token)) break;
