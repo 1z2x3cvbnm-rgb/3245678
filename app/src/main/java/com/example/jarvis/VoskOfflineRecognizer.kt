@@ -107,7 +107,7 @@ class VoskOfflineRecognizer(context: Context) {
             recorder = createRecorder(bufferBytes)
             activeRecorder = recorder
 
-            postState(id, "Микрофон подключён. Скажи «Гарус» или произнеси команду.")
+            postState(id, "Микрофон подключён. Скажи «Тень» или произнеси команду.")
             val samples = ShortArray(bufferBytes / 2)
             var chunksSincePartial = 0
             var audioFrames = 0L
