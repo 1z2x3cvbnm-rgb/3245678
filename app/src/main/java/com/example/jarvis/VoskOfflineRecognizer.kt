@@ -1,11 +1,14 @@
 package com.example.jarvis
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,9 +25,8 @@ import java.io.File
 import java.io.FileOutputStream
 
 /**
- * Fully offline Russian speech input. The model is packaged in APK assets
- * by the Android Actions workflow, copied once into private app storage,
- * then reused for foreground voice mode and the wake-word service.
+ * Russian Vosk ASR with explicit microphone diagnostics, partial results and
+ * strict AudioRecord error handling. The model is packaged in APK assets.
  */
 class VoskOfflineRecognizer(context: Context) {
     private val appContext = context.applicationContext
@@ -34,14 +36,26 @@ class VoskOfflineRecognizer(context: Context) {
     @Volatile private var activeJob: Job? = null
     @Volatile private var activeRecorder: AudioRecord? = null
     @Volatile private var resultCallback: ((String) -> Unit)? = null
+    @Volatile private var partialCallback: ((String) -> Unit)? = null
+    @Volatile private var stateCallback: ((String) -> Unit)? = null
     @Volatile private var errorCallback: ((String) -> Unit)? = null
     @Volatile private var sessionId = 0
 
-    fun start(onResult: (String) -> Unit, onError: (String) -> Unit = {}) {
+    fun start(
+        onResult: (String) -> Unit,
+        onPartial: (String) -> Unit = {},
+        onState: (String) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
         synchronized(sessionLock) {
             resultCallback = onResult
+            partialCallback = onPartial
+            stateCallback = onState
             errorCallback = onError
-            if (activeJob?.isActive == true) return
+            if (activeJob?.isActive == true) {
+                postState(sessionId, "Русский распознаватель уже слушает.")
+                return
+            }
             val id = ++sessionId
             activeJob = scope.launch { captureLoop(id) }
         }
@@ -51,6 +65,8 @@ class VoskOfflineRecognizer(context: Context) {
         synchronized(sessionLock) {
             sessionId++
             resultCallback = null
+            partialCallback = null
+            stateCallback = null
             errorCallback = null
             activeJob?.cancel()
             activeJob = null
@@ -58,62 +74,98 @@ class VoskOfflineRecognizer(context: Context) {
         }
     }
 
-    suspend fun prepare() = withContext(Dispatchers.IO) { loadModel() }
+    suspend fun prepare() = withContext(Dispatchers.IO) {
+        postState(sessionId, "Подготавливаю русский офлайн-пакет…")
+        loadModel()
+        postState(sessionId, "Русский офлайн-пакет готов.")
+    }
 
     private suspend fun captureLoop(id: Int) {
         val coroutine = currentCoroutineContext()
         var recorder: AudioRecord? = null
         var recognizer: Recognizer? = null
         try {
+            if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+                throw SecurityException("Android не выдал разрешение на микрофон.")
+            }
+
+            postState(id, "Загружаю русский речевой пакет…")
             val model = loadModel()
             recognizer = Recognizer(model, SAMPLE_RATE.toFloat())
+
             val minBytes = AudioRecord.getMinBufferSize(
-                SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
-            )
-            if (minBytes <= 0) throw IllegalStateException("Android не смог подготовить микрофон.")
-            val bufferSamples = maxOf(minBytes / 2, 4096)
-            recorder = AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                bufferSamples * 2
+                AudioFormat.ENCODING_PCM_16BIT
             )
-            if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-                throw IllegalStateException("Микрофон не удалось запустить.")
+            if (minBytes <= 0) {
+                throw IllegalStateException("Android вернул неверный размер буфера микрофона: $minBytes.")
             }
+
+            val bufferBytes = maxOf(minBytes, 8192)
+            recorder = createRecorder(bufferBytes)
             activeRecorder = recorder
-            recorder.startRecording()
-            val samples = ShortArray(bufferSamples)
+
+            postState(id, "Микрофон подключён. Скажи «Гарус» или произнеси команду.")
+            val samples = ShortArray(bufferBytes / 2)
+            var chunksSincePartial = 0
+            var audioFrames = 0L
 
             while (id == sessionId && coroutine.isActive) {
                 val count = recorder.read(samples, 0, samples.size, AudioRecord.READ_BLOCKING)
-                when {
-                    count > 0 -> {
-                        if (recognizer.acceptWaveForm(samples, count)) {
-                            val text = parseField(recognizer.result, "text")
-                            if (text.isNotBlank()) {
+                if (count > 0) {
+                    audioFrames++
+                    if (recognizer.acceptWaveForm(samples, count)) {
+                        val text = parseField(recognizer.result, "text")
+                        if (text.isNotBlank()) {
+                            postState(id, "Распознано: $text")
+                            mainHandler.post {
+                                if (id == sessionId) resultCallback?.invoke(text)
+                            }
+                        } else {
+                            postState(id, "Слышу звук, но не разобрал слова. Попробуй сказать ближе к микрофону.")
+                        }
+                        mainHandler.post {
+                            if (id == sessionId) partialCallback?.invoke("")
+                        }
+                        chunksSincePartial = 0
+                    } else {
+                        chunksSincePartial++
+                        if (chunksSincePartial >= 3) {
+                            chunksSincePartial = 0
+                            val partial = parseField(recognizer.partialResult, "partial")
+                            if (partial.isNotBlank()) {
+                                postState(id, "Слышу: $partial")
                                 mainHandler.post {
-                                    if (id == sessionId) resultCallback?.invoke(text)
+                                    if (id == sessionId) partialCallback?.invoke(partial)
                                 }
                             }
                         }
                     }
-                    count == AudioRecord.ERROR_DEAD_OBJECT ->
-                        throw IllegalStateException("Соединение с микрофоном было прервано.")
-                    count < 0 && count != AudioRecord.ERROR_INVALID_OPERATION &&
-                        count != AudioRecord.ERROR_BAD_VALUE ->
-                        throw IllegalStateException("Ошибка чтения аудио: $count")
+                } else if (count < 0) {
+                    val explanation = when (count) {
+                        AudioRecord.ERROR_DEAD_OBJECT -> "Соединение с микрофоном было прервано."
+                        AudioRecord.ERROR_INVALID_OPERATION -> "Android запретил чтение микрофона. Проверь системный переключатель доступа к микрофону."
+                        AudioRecord.ERROR_BAD_VALUE -> "Android вернул неверные параметры чтения аудио."
+                        AudioRecord.ERROR -> "Микрофон вернул внутреннюю ошибку."
+                        else -> "Ошибка чтения аудио: $count"
+                    }
+                    throw IllegalStateException(explanation)
                 }
             }
+
+            android.util.Log.d(TAG, "ASR stopped; audio chunks=$audioFrames")
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (error: SecurityException) {
+            android.util.Log.e(TAG, "Microphone permission/security error", error)
+            val message = error.message ?: "Нет доступа к микрофону."
+            postError(id, message)
         } catch (error: Throwable) {
             android.util.Log.e(TAG, "Offline speech recognition failed", error)
             val message = error.message ?: "Не удалось запустить русский офлайн-распознаватель."
-            mainHandler.post {
-                if (id == sessionId) errorCallback?.invoke(message)
-            }
+            postError(id, message)
         } finally {
             runCatching { recorder?.stop() }
             runCatching { recorder?.release() }
@@ -125,17 +177,61 @@ class VoskOfflineRecognizer(context: Context) {
         }
     }
 
+    private fun createRecorder(bufferBytes: Int): AudioRecord {
+        val sources = listOf(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.MIC
+        )
+        var lastFailure: Throwable? = null
+
+        for (source in sources) {
+            var candidate: AudioRecord? = null
+            try {
+                candidate = AudioRecord(
+                    source,
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    bufferBytes
+                )
+                if (candidate.state != AudioRecord.STATE_INITIALIZED) {
+                    throw IllegalStateException("AudioRecord не инициализировался для источника $source.")
+                }
+
+                candidate.startRecording()
+                if (candidate.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    throw IllegalStateException("Android не перевёл микрофон в режим записи.")
+                }
+
+                android.util.Log.i(TAG, "AudioRecord started; source=$source, buffer=$bufferBytes")
+                return candidate
+            } catch (error: Throwable) {
+                lastFailure = error
+                runCatching { candidate?.stop() }
+                runCatching { candidate?.release() }
+                android.util.Log.w(TAG, "Audio source $source unavailable; trying fallback", error)
+            }
+        }
+
+        throw IllegalStateException(
+            "Не удалось открыть микрофон ни в режиме голосового ввода, ни в обычном режиме: " +
+                (lastFailure?.message ?: "неизвестная ошибка")
+        )
+    }
+
     private fun loadModel(): Model = synchronized(modelLock) {
         sharedModel?.let { return it }
         val modelDirectory = File(appContext.filesDir, MODEL_DIRECTORY)
         val marker = File(modelDirectory, "am/final.mdl")
-        if (!marker.exists() || marker.length() < 1_000_000L) {
+        if (!marker.exists() || marker.length() < MIN_ACOUSTIC_MODEL_BYTES) {
             modelDirectory.deleteRecursively()
             modelDirectory.mkdirs()
             copyAssetDirectory(MODEL_DIRECTORY, modelDirectory)
         }
-        if (!marker.exists() || marker.length() < 1_000_000L) {
-            throw IllegalStateException("В APK не найден русский пакет распознавания. Переустановите Гарус.")
+        if (!marker.exists() || marker.length() < MIN_ACOUSTIC_MODEL_BYTES) {
+            throw IllegalStateException(
+                "В APK не найден русский акустический пакет. Установи APK заново и проверь свободную память."
+            )
         }
         Model(modelDirectory.absolutePath).also { sharedModel = it }
     }
@@ -158,9 +254,25 @@ class VoskOfflineRecognizer(context: Context) {
     private fun parseField(json: String, field: String): String =
         runCatching { JSONObject(json).optString(field).trim() }.getOrDefault("")
 
+    private fun postState(id: Int, message: String) {
+        mainHandler.post {
+            if (id == sessionId) stateCallback?.invoke(message)
+        }
+    }
+
+    private fun postError(id: Int, message: String) {
+        mainHandler.post {
+            if (id == sessionId) {
+                stateCallback?.invoke("Ошибка микрофона: $message")
+                errorCallback?.invoke(message)
+            }
+        }
+    }
+
     companion object {
         const val MODEL_DIRECTORY = "vosk-model-small-ru-0.22"
         private const val SAMPLE_RATE = 16_000
+        private const val MIN_ACOUSTIC_MODEL_BYTES = 1_000_000L
         private const val TAG = "GARUS-ASR"
         private val sessionLock = Any()
         private val modelLock = Any()
