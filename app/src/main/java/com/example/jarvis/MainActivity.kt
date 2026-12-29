@@ -40,6 +40,9 @@ data class ChatLine(val from: String, val text: String)
 class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private lateinit var offlineSpeech: VoskOfflineRecognizer
+    private lateinit var neuralVoice: GarusNeuralVoice
+    private val neuralVoiceReady = mutableStateOf(false)
+    private val neuralVoiceStatus = mutableStateOf("Нейросетевой голос не установлен.")
     private var onRecognized: ((String) -> Unit)? = null
     private var onPartialRecognized: ((String) -> Unit)? = null
     private var onSpeechState: ((String) -> Unit)? = null
@@ -69,7 +72,28 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
         offlineSpeech = VoskOfflineRecognizer(applicationContext)
+        neuralVoice = GarusNeuralVoice(applicationContext)
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { neuralVoice.prepareIfInstalled() }
+                .onSuccess {
+                    neuralVoiceReady.value = neuralVoice.isReady
+                    neuralVoiceStatus.value = if (neuralVoice.isReady) "Офлайн-голос Гаруса готов." else "Можно установить нейросетевой голос Дмитрий Medium."
+                }
+                .onFailure { neuralVoiceStatus.value = "Не удалось инициализировать голос: ${it.message}" }
+        }
         setContent { JarvisScreen(
+            voiceModelReady = neuralVoiceReady.value,
+            voiceModelStatus = neuralVoiceStatus.value,
+            downloadVoice = {
+                lifecycleScope.launch {
+                    try {
+                        neuralVoice.downloadAndPrepare { status -> runOnUiThread { neuralVoiceStatus.value = status } }
+                        neuralVoiceReady.value = neuralVoice.isReady
+                    } catch (e: Exception) {
+                        neuralVoiceStatus.value = "Ошибка установки голоса: ${e.message ?: "неизвестная ошибка"}"
+                    }
+                }
+            },
             speak = { text, onComplete -> speak(text, onComplete) },
             listen = { onResult, onPartial, onState ->
                 onRecognized = onResult
@@ -118,6 +142,22 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var utteranceCounter = 0
 
     private fun speak(text: String, onComplete: () -> Unit) {
+        if (::neuralVoice.isInitialized && neuralVoice.isReady) {
+            lifecycleScope.launch {
+                val result = runCatching { neuralVoice.speak(text) }
+                if (result.isSuccess) {
+                    onComplete()
+                } else {
+                    android.util.Log.e("GARUS-TTS", "Neural voice failed; using Android TTS", result.exceptionOrNull())
+                    speakWithSystemTts(text, onComplete)
+                }
+            }
+            return
+        }
+        speakWithSystemTts(text, onComplete)
+    }
+
+    private fun speakWithSystemTts(text: String, onComplete: () -> Unit) {
         val engine = tts
         if (engine == null) {
             onComplete()
@@ -167,6 +207,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         offlineSpeech.stop()
         tts?.stop()
         tts?.shutdown()
+        if (::neuralVoice.isInitialized) neuralVoice.close()
         super.onDestroy()
     }
 }
@@ -174,6 +215,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun JarvisScreen(
+    voiceModelReady: Boolean,
+    voiceModelStatus: String,
+    downloadVoice: () -> Unit,
     speak: (String, () -> Unit) -> Unit,
     listen: ((String) -> Unit, (String) -> Unit, (String) -> Unit) -> Unit,
     stopListening: () -> Unit,
@@ -471,6 +515,14 @@ fun JarvisScreen(
                             },
                             enabled = downloadId == null
                         ) { Text("Скачать модель") }
+                    }
+                    if (voiceModelStatus.isNotBlank()) {
+                        Text(voiceModelStatus, color = if (voiceModelReady) Color(0xFF75D69A) else Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (!voiceModelReady) {
+                        OutlinedButton(onClick = downloadVoice) {
+                            Text("Скачать нейроголос (около 65 МБ)")
+                        }
                     }
                 }
                 Spacer(Modifier.height(10.dp))
