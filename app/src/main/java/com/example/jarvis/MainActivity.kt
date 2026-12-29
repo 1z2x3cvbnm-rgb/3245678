@@ -718,7 +718,7 @@ fun JarvisScreen(
                     Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        if (voiceMode) "ВЫКЛЮЧИТЬ ГОЛОСОВОЙ РЕЖИМ" else "АКТИВИРОВАТЬ ТЕНЬА",
+                        if (voiceMode) "ВЫКЛЮЧИТЬ ГОЛОСОВОЙ РЕЖИМ" else "АКТИВИРОВАТЬ ТЕНЬ",
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1
                     )
