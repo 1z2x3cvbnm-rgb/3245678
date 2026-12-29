@@ -1,5 +1,6 @@
 package com.example.jarvis
 
+import android.app.ActivityManager
 import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
@@ -39,7 +40,7 @@ class OfflineLlm(private val context: Context) {
         synchronized(modelLock) {
             ensureLoaded()
             val contextualPrompt = if (history.isBlank()) prompt else {
-                "Предыдущие сообщения диалога:\\n$history\\n\\nТекущий запрос пользователя:\\n$prompt"
+                "Предыдущие сообщения диалога:\n${history.takeLast(MAX_HISTORY_CHARS)}\n\nТекущий запрос пользователя:\n$prompt"
             }
             val reasoningMode = if (deepReasoning) " /think" else " /no_think"
             nativeGenerate(contextualPrompt + reasoningMode)
@@ -49,6 +50,12 @@ class OfflineLlm(private val context: Context) {
     private fun ensureLoaded() {
         if (!isModelDownloaded()) throw IllegalStateException("Офлайн-модель ещё не загружена.")
         if (!nativeReady) {
+            val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val memory = ActivityManager.MemoryInfo()
+            activityManager.getMemoryInfo(memory)
+            if (memory.lowMemory || memory.availMem < MIN_FREE_MEMORY_BYTES) {
+                throw IllegalStateException("Для запуска Гаруса нужно освободить не менее 600 МБ оперативной памяти.")
+            }
             if (!nativeLoad(modelFile.absolutePath)) {
                 throw IllegalStateException("Не удалось загрузить локальную модель. Проверьте свободную память телефона.")
             }
@@ -73,6 +80,8 @@ class OfflineLlm(private val context: Context) {
         const val MODEL_FILE = "Qwen3-1.7B-Q4_K_M.gguf"
         const val MODEL_URL = "https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf"
         private const val MIN_MODEL_BYTES = 1_000_000_000L
+        private const val MIN_FREE_MEMORY_BYTES = 600L * 1024L * 1024L
+        private const val MAX_HISTORY_CHARS = 900
         @Volatile private var nativeReady = false
         private val modelLock = Any()
 
