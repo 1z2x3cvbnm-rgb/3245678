@@ -20,8 +20,8 @@ class OfflineLlm(private val context: Context) {
 
     fun downloadModel(): Long {
         val request = DownloadManager.Request(Uri.parse(MODEL_URL))
-            .setTitle("JARVIS — офлайн-модель")
-            .setDescription("Загрузка языковой модели Qwen 2.5 1.5B")
+            .setTitle("Гарус — офлайн-модель")
+            .setDescription("Загрузка языковой модели Qwen3 1.7B")
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setAllowedOverMetered(true)
             .setAllowedOverRoaming(false)
@@ -30,7 +30,23 @@ class OfflineLlm(private val context: Context) {
         return manager.enqueue(request)
     }
 
-    suspend fun reply(prompt: String): String = withContext(Dispatchers.IO) {
+    /** Load model in the background before the first question, when voice mode is enabled. */
+    suspend fun prepare() = withContext(Dispatchers.IO) {
+        synchronized(modelLock) { ensureLoaded() }
+    }
+
+    suspend fun reply(prompt: String, history: String = "", deepReasoning: Boolean = false): String = withContext(Dispatchers.IO) {
+        synchronized(modelLock) {
+            ensureLoaded()
+            val contextualPrompt = if (history.isBlank()) prompt else {
+                "Предыдущие сообщения диалога:\\n$history\\n\\nТекущий запрос пользователя:\\n$prompt"
+            }
+            val reasoningMode = if (deepReasoning) " /think" else " /no_think"
+            nativeGenerate(contextualPrompt + reasoningMode)
+        }
+    }
+
+    private fun ensureLoaded() {
         if (!isModelDownloaded()) throw IllegalStateException("Офлайн-модель ещё не загружена.")
         if (!nativeReady) {
             if (!nativeLoad(modelFile.absolutePath)) {
@@ -38,13 +54,14 @@ class OfflineLlm(private val context: Context) {
             }
             nativeReady = true
         }
-        nativeGenerate(prompt)
     }
 
     fun close() {
-        if (nativeReady) {
-            nativeUnload()
-            nativeReady = false
+        synchronized(modelLock) {
+            if (nativeReady) {
+                nativeUnload()
+                nativeReady = false
+            }
         }
     }
 
@@ -53,10 +70,11 @@ class OfflineLlm(private val context: Context) {
     private external fun nativeUnload()
 
     companion object {
-        const val MODEL_FILE = "qwen2.5-1.5b-instruct-q4_k_m.gguf"
-        const val MODEL_URL = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf"
-        private const val MIN_MODEL_BYTES = 900_000_000L
+        const val MODEL_FILE = "Qwen3-1.7B-Q4_K_M.gguf"
+        const val MODEL_URL = "https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf"
+        private const val MIN_MODEL_BYTES = 1_000_000_000L
         @Volatile private var nativeReady = false
+        private val modelLock = Any()
 
         init {
             System.loadLibrary("jarvis_llama")

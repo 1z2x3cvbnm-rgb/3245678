@@ -4,15 +4,12 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
-import android.speech.tts.Voice
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -35,18 +32,30 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import java.util.Locale
+import androidx.lifecycle.lifecycleScope
 
 data class ChatLine(val from: String, val text: String)
 
 class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
-    private var speechRecognizer: SpeechRecognizer? = null
+    private lateinit var offlineSpeech: VoskOfflineRecognizer
     private var onRecognized: ((String) -> Unit)? = null
+    private var backgroundStartPending = false
 
     private val micPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) startListeningInternal()
+        if (granted) {
+            if (backgroundStartPending) {
+                backgroundStartPending = false
+                startBackgroundWakeService()
+            } else {
+                startListeningInternal()
+            }
+        } else {
+            backgroundStartPending = false
+            onRecognized?.invoke("__MIC_PERMISSION_DENIED__")
+        }
     }
 
     private val notificationPermission = registerForActivityResult(
@@ -56,18 +65,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
-        if (SpeechRecognizer.isRecognitionAvailable(this)) {
-            speechRecognizer = try {
-                if (android.os.Build.VERSION.SDK_INT >= 31 &&
-                    SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
-                    SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-                } else {
-                    SpeechRecognizer.createSpeechRecognizer(this)
-                }
-            } catch (_: Exception) {
-                SpeechRecognizer.createSpeechRecognizer(this)
-            }
-        }
+        offlineSpeech = VoskOfflineRecognizer(applicationContext)
         setContent { JarvisScreen(
             speak = { speak(it) },
             listen = { callback ->
@@ -76,16 +74,22 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     == PackageManager.PERMISSION_GRANTED) startListeningInternal()
                 else micPermission.launch(Manifest.permission.RECORD_AUDIO)
             },
-            stopListening = { speechRecognizer?.cancel() },
+            stopListening = { offlineSpeech.stop() },
             startBackground = { startBackgroundWakeService() },
             stopBackground = { stopService(Intent(this, JarvisWakeService::class.java)) },
+            onVoiceModeStarted = { /* The bundled Russian recognizer is initialized on first use. */ },
             runCommand = { command -> executeCommand(command) }
         ) }
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { offlineSpeech.prepare() }
+                .onFailure { android.util.Log.e("GARUS-ASR", "Could not preload Russian model", it) }
+        }
     }
 
     private fun startBackgroundWakeService() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED) {
+            backgroundStartPending = true
             micPermission.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
@@ -103,54 +107,25 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) {
-            tts?.language = Locale("ru", "RU")
-            // Android voices vary by device. Prefer a voice whose name suggests male,
-            // if the installed TTS engine exposes one; otherwise use its default Russian voice.
-            val candidate = tts?.voices?.firstOrNull {
-                it.locale.language == "ru" &&
-                (it.name.contains("male", true) || it.name.contains("man", true))
-            }
-            if (candidate != null) tts?.voice = candidate
-        }
+        if (status == TextToSpeech.SUCCESS) tts?.language = Locale("ru", "RU")
     }
 
     private fun speak(text: String) {
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply")
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "garus_reply")
     }
 
     private fun startListeningInternal() {
-        val recognizer = speechRecognizer ?: return
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-        }
-        recognizer.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {}
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
-            override fun onError(error: Int) { onRecognized?.invoke("") }
-            override fun onResults(results: Bundle?) {
-                val result = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull().orEmpty()
-                onRecognized?.invoke(result)
-            }
-            override fun onPartialResults(partialResults: Bundle?) {}
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
-        recognizer.startListening(intent)
+        offlineSpeech.start(
+            onResult = { recognized -> onRecognized?.invoke(recognized) },
+            onError = { message -> onRecognized?.invoke("__ASR_ERROR__:$message") }
+        )
     }
 
-    private fun executeCommand(raw: String): String? {
-        return JarvisCommandEngine(this).execute(raw)
-    }
+    private fun executeCommand(raw: String): String? =
+        JarvisCommandEngine(this).execute(raw)
 
     override fun onDestroy() {
-        speechRecognizer?.destroy()
+        offlineSpeech.stop()
         tts?.stop()
         tts?.shutdown()
         super.onDestroy()
@@ -165,15 +140,20 @@ fun JarvisScreen(
     stopListening: () -> Unit,
     startBackground: () -> Unit,
     stopBackground: () -> Unit,
+    onVoiceModeStarted: () -> Unit,
     runCommand: (String) -> String?
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val prefs = remember { context.getSharedPreferences("jarvis_memory", 0) }
     val scope = rememberCoroutineScope()
     val offlineLlm = remember { OfflineLlm(context) }
+    DisposableEffect(offlineLlm) { onDispose { offlineLlm.close() } }
     var modelReady by remember { mutableStateOf(offlineLlm.isModelDownloaded()) }
     var downloadId by remember { mutableStateOf<Long?>(null) }
     var modelMessage by remember { mutableStateOf("") }
+    val installedApps = remember { GarusAppAccess.installedApps(context) }
+    var selectedApps by remember { mutableStateOf(GarusAppAccess.selectedPackages(context)) }
+    var showAppAccessSettings by remember { mutableStateOf(false) }
 
     LaunchedEffect(downloadId) {
         val id = downloadId ?: return@LaunchedEffect
@@ -185,7 +165,7 @@ fun JarvisScreen(
             when (status) {
                 android.app.DownloadManager.STATUS_SUCCESSFUL -> {
                     modelReady = offlineLlm.isModelDownloaded()
-                    modelMessage = if (modelReady) "Офлайн-модель загружена. Интернет для диалога больше не нужен." else "Файл модели загружен не полностью."
+                    modelMessage = if (modelReady) "Офлайн-модель Гаруса загружена. Интернет для диалога больше не нужен." else "Файл модели загружен не полностью."
                     downloadId = null
                 }
                 android.app.DownloadManager.STATUS_FAILED -> {
@@ -202,7 +182,24 @@ fun JarvisScreen(
     var backgroundMode by remember { mutableStateOf(false) }
     var wakeWordHeard by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    val lines = remember { mutableStateListOf(ChatLine("JARVIS", "Здравствуйте. Я Джарвис. Чем могу помочь?")) }
+    var speaking by remember { mutableStateOf(false) }
+    var speechToken by remember { mutableStateOf(0) }
+    val lines = remember { mutableStateListOf(ChatLine("Гарус", "Здравствуйте. Я Гарус. Чем могу помочь?")) }
+
+    fun say(text: String) {
+        stopListening()
+        listening = false
+        speechToken += 1
+        val currentToken = speechToken
+        speaking = true
+        speak(text)
+        scope.launch {
+            // Keep the microphone closed while Гарус speaks, preventing the
+            // recognizer from transcribing the assistant's own loudspeaker.
+            delay((text.length * 75L).coerceIn(900L, 8000L))
+            if (speechToken == currentToken) speaking = false
+        }
+    }
 
     fun addUser(text: String) {
         if (text.isBlank()) return
@@ -210,8 +207,8 @@ fun JarvisScreen(
         input = ""
         val commandAnswer = runCommand(text)
         if (commandAnswer != null) {
-            lines.add(ChatLine("JARVIS", commandAnswer))
-            speak(commandAnswer)
+            lines.add(ChatLine("Гарус", commandAnswer))
+            say(commandAnswer)
             return
         }
         val rememberPrefix = listOf("запомни ", "запомни: ", "remember ")
@@ -220,15 +217,15 @@ fun JarvisScreen(
             val memory = text.drop(rememberPrefix.length).trim()
             prefs.edit().putString("user_note", memory).apply()
             val answer = "Запомнил: $memory"
-            lines.add(ChatLine("JARVIS", answer))
-            speak(answer)
+            lines.add(ChatLine("Гарус", answer))
+            say(answer)
             return
         }
         if (text.lowercase().contains("что ты помнишь") || text.lowercase().contains("что ты запомнил")) {
             val memory = prefs.getString("user_note", null)
             val answer = memory?.let { "Я помню: $it" } ?: "Пока у меня нет сохранённых заметок."
-            lines.add(ChatLine("JARVIS", answer))
-            speak(answer)
+            lines.add(ChatLine("Гарус", answer))
+            say(answer)
             return
         }
         val offlineAnswer = OfflineAssistant(context).reply(text, prefs.getString("user_note", null))
@@ -237,15 +234,24 @@ fun JarvisScreen(
                 prefs.edit().remove("user_note").apply()
             }
             val answer = if (offlineAnswer == "__CLEAR_MEMORY__") "Локальную заметку удалил." else offlineAnswer
-            lines.add(ChatLine("JARVIS", answer))
-            speak(answer)
+            lines.add(ChatLine("Гарус", answer))
+            say(answer)
             return
         }
         scope.launch {
             busy = true
             try {
                 val answer = if (offlineLlm.isModelDownloaded()) {
-                    offlineLlm.reply(text)
+                    val history = lines.dropLast(1).takeLast(8).joinToString("\n") { line ->
+                        (if (line.from == "Вы") "Пользователь" else "Гарус") + ": " + line.text
+                    }.takeLast(2200)
+                    val normalizedPrompt = text.lowercase()
+                    val deepReasoning = text.length > 140 || listOf(
+                        "объясни", "почему", "сравни", "проанализируй", "разбери",
+                        "составь план", "спланируй", "реши задачу", "докажи",
+                        "пошагово", "в чём разница", "какие причины"
+                    ).any { normalizedPrompt.contains(it) }
+                    offlineLlm.reply(text, history, deepReasoning)
                 } else if (text.lowercase().startsWith("найди ") ||
                     text.lowercase().startsWith("поищи ") ||
                     text.lowercase().startsWith("поиск ")) {
@@ -253,13 +259,13 @@ fun JarvisScreen(
                 } else {
                     JarvisApi.chat(text, prefs.getString("user_note", null))
                 }
-                lines.add(ChatLine("JARVIS", answer))
-                speak(answer)
+                lines.add(ChatLine("Гарус", answer))
+                say(answer)
             } catch (e: Exception) {
                 val message = OfflineAssistant(context).reply(text, prefs.getString("user_note", null))
                     ?: "Сейчас я работаю без подключения к ИИ-серверу. Могу выполнять локальные команды. Скажите «Что ты умеешь?», чтобы услышать список."
-                lines.add(ChatLine("JARVIS", message))
-                speak(message)
+                lines.add(ChatLine("Гарус", message))
+                say(message)
             } finally { busy = false }
         }
     }
@@ -269,27 +275,44 @@ fun JarvisScreen(
         listening = true
         listen { recognized ->
             val phrase = recognized.trim()
+            if (phrase == "__MIC_PERMISSION_DENIED__" || phrase.startsWith("__ASR_ERROR__:")) {
+                voiceMode = false
+                listening = false
+                val reply = if (phrase == "__MIC_PERMISSION_DENIED__") {
+                    "Без разрешения на микрофон я не могу услышать команду."
+                } else {
+                    "Ошибка русского офлайн-распознавания: " + phrase.removePrefix("__ASR_ERROR__:")
+                }
+                lines.add(ChatLine("Гарус", reply))
+                say(reply)
+                return@listen
+            }
             if (phrase.isNotBlank() && voiceMode) {
                 val lower = phrase.lowercase()
-                if (lower.contains("стоп прослушивание") || lower.contains("выключись джарвис")) {
+                    .replace("гаррус", "гарус")
+                    .replace("гарусь", "гарус")
+                    .replace("гаруз", "гарус")
+                    .replace("гарусс", "гарус")
+                if (lower.contains("стоп прослушивание") || lower.contains("выключись гарус") ||
+                    lower.contains("гарус выключись")) {
                     voiceMode = false
                     wakeWordHeard = false
                     listening = false
                     val reply = "Режим голосовой активации выключен."
-                    lines.add(ChatLine("JARVIS", reply))
-                    speak(reply)
+                    lines.add(ChatLine("Гарус", reply))
+                    say(reply)
                     return@listen
                 }
                 if (!wakeWordHeard) {
-                    val wakeIndex = lower.indexOf("джарвис")
-                    if (wakeIndex >= 0) {
+                    val activation = Regex("гаруса|гаррус|гарусь|гарусс|гаруз|гарус").find(phrase.lowercase(Locale("ru", "RU")))
+                    if (activation != null) {
                         wakeWordHeard = true
-                        val command = (phrase.substring(0, wakeIndex) + phrase.substring(wakeIndex + "джарвис".length)).trim()
+                        val command = phrase.removeRange(activation.range).trim().trim(',', '.', ' ', '!')
                         if (command.isNotBlank()) addUser(command)
                         else {
                             val reply = "Слушаю вас."
-                            lines.add(ChatLine("JARVIS", reply))
-                            speak(reply)
+                            lines.add(ChatLine("Гарус", reply))
+                            say(reply)
                         }
                     }
                 } else {
@@ -299,12 +322,19 @@ fun JarvisScreen(
                 addUser(phrase)
             }
             scope.launch {
-                delay(900)
-                if (voiceMode) beginJarvisListening() else listening = false
+                delay(600)
+                if (voiceMode && !busy && !speaking) beginJarvisListening()
+                else listening = false
             }
         }
     }
 
+    LaunchedEffect(voiceMode, busy, speaking) {
+        if (voiceMode && !busy && !speaking && !listening) {
+            delay(350)
+            if (voiceMode && !busy && !speaking && !listening) beginJarvisListening()
+        }
+    }
 
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Color(0xFF55C7FF),
@@ -313,7 +343,7 @@ fun JarvisScreen(
     )) {
         Scaffold(containerColor = Color(0xFF07111F)) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
-                Text("J.A.R.V.I.S.", style = MaterialTheme.typography.headlineMedium, color = Color(0xFF71D5FF))
+                Text("ГАРУС", style = MaterialTheme.typography.headlineMedium, color = Color(0xFF71D5FF))
                 Text("Персональный голосовой помощник", color = Color.LightGray)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -326,6 +356,7 @@ fun JarvisScreen(
                             color = if (modelReady) Color(0xFF75D69A) else Color.LightGray,
                             style = MaterialTheme.typography.labelMedium
                         )
+                        Text("Русское распознавание: встроено, офлайн", color = Color(0xFF75D69A), style = MaterialTheme.typography.bodySmall)
                         if (modelMessage.isNotBlank()) Text(modelMessage, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                     }
                     if (!modelReady) {
@@ -333,13 +364,13 @@ fun JarvisScreen(
                             onClick = {
                                 try {
                                     downloadId = offlineLlm.downloadModel()
-                                    modelMessage = "Загрузка около 1,1 ГБ. Лучше использовать Wi-Fi."
+                                    modelMessage = "Загрузка Qwen3 1.7B, около 1,28 ГБ. Рекомендуется Wi-Fi."
                                 } catch (e: Exception) {
                                     modelMessage = "Не удалось начать загрузку: " + (e.message ?: "ошибка")
                                 }
                             },
                             enabled = downloadId == null
-                        ) { Text("Скачать ИИ") }
+                        ) { Text("Скачать модель") }
                     }
                 }
                 Spacer(Modifier.height(10.dp))
@@ -357,18 +388,18 @@ fun JarvisScreen(
                         ).border(1.dp, Color(0xFF54CFFF).copy(alpha = glow), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("J", color = Color(0xFF9BE7FF), style = MaterialTheme.typography.headlineLarge)
+                        Text("Г", color = Color(0xFF9BE7FF), style = MaterialTheme.typography.headlineLarge)
                     }
                 }
                 Text(
-                    if (voiceMode && !wakeWordHeard) "Скажи «Джарвис», чтобы активировать" else if (voiceMode) "Джарвис слушает команду" else "Голосовой режим выключен",
+                    if (voiceMode && !wakeWordHeard) "Скажи «Гарус», чтобы активировать" else if (voiceMode) "Гарус слушает команду" else "Голосовой режим выключен",
                     color = if (voiceMode) Color(0xFF71D5FF) else Color.LightGray,
                     style = MaterialTheme.typography.bodySmall
                 )
                 Spacer(Modifier.height(8.dp))
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(lines) { line ->
-                        val isJarvis = line.from == "JARVIS"
+                        val isJarvis = line.from == "Гарус"
                         Column(
                             Modifier.fillMaxWidth().background(
                                 if (isJarvis) Color(0xFF10263B) else Color(0xFF1A3448),
@@ -400,6 +431,12 @@ fun JarvisScreen(
                             stopBackground()
                             backgroundMode = false
                         } else {
+                            if (voiceMode) {
+                                voiceMode = false
+                                wakeWordHeard = false
+                                listening = false
+                                stopListening()
+                            }
                             startBackground()
                             backgroundMode = true
                         }
@@ -409,6 +446,35 @@ fun JarvisScreen(
                     Text(if (backgroundMode) "ОСТАНОВИТЬ ФОНОВЫЙ РЕЖИМ" else "ВКЛЮЧИТЬ ФОНОВЫЙ РЕЖИМ")
                 }
                 Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        context.startActivity(
+                            Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Text("НАСТРОИТЬ УПРАВЛЕНИЕ ТЕЛЕФОНОМ")
+                }
+                Text(
+                    "Для нажатий по экрану, прокрутки и ввода текста включите службу Гаруса в специальных возможностях Android.",
+                    color = Color.LightGray,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { showAppAccessSettings = true },
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Text("ВЫБРАТЬ ПРИЛОЖЕНИЯ ДЛЯ УПРАВЛЕНИЯ")
+                }
+                Text(
+                    "Действия с содержимым экрана разрешены только для выбранных приложений.",
+                    color = Color.LightGray,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Spacer(Modifier.height(8.dp))
                 Button(
                     onClick = {
                         if (voiceMode) {
@@ -417,9 +483,31 @@ fun JarvisScreen(
                             listening = false
                             stopListening()
                         } else {
+                            if (backgroundMode) {
+                                stopBackground()
+                                backgroundMode = false
+                            }
                             voiceMode = true
                             wakeWordHeard = false
-                            beginJarvisListening()
+                            onVoiceModeStarted()
+                            if (modelReady) {
+                                // Load the model before opening the microphone so model
+                                // loading does not compete with Russian speech recognition.
+                                busy = true
+                                scope.launch {
+                                    modelMessage = "Подготавливаю Qwen3 для быстрых ответов…"
+                                    val prepared = runCatching { offlineLlm.prepare() }
+                                    modelMessage = if (prepared.isSuccess) {
+                                        "Qwen3 подготовлена. Русский голосовой режим готов."
+                                    } else {
+                                        "Модель не удалось подготовить: ${prepared.exceptionOrNull()?.message ?: "ошибка"}"
+                                    }
+                                    busy = false
+                                    if (voiceMode) beginJarvisListening()
+                                }
+                            } else {
+                                beginJarvisListening()
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxWidth().height(58.dp),
@@ -427,9 +515,49 @@ fun JarvisScreen(
                 ) {
                     Icon(Icons.Default.Mic, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text(if (voiceMode) "ВЫКЛЮЧИТЬ ГОЛОСОВОЙ РЕЖИМ" else "АКТИВИРОВАТЬ ДЖАРВИСА")
+                    Text(if (voiceMode) "ВЫКЛЮЧИТЬ ГОЛОСОВОЙ РЕЖИМ" else "АКТИВИРОВАТЬ ГАРУСА")
                 }
             }
+        }
+        if (showAppAccessSettings) {
+            AlertDialog(
+                onDismissRequest = { showAppAccessSettings = false },
+                title = { Text("Доступ Гаруса к приложениям") },
+                text = {
+                    Column {
+                        Text(
+                            "Отметь приложения, интерфейс которых Гарус сможет читать и которыми сможет управлять по твоим командам. Системные ограничения и защищённые экраны остаются под контролем Android.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                            items(installedApps, key = { it.packageName }) { app ->
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = app.packageName in selectedApps,
+                                        onCheckedChange = { checked ->
+                                            val next = if (checked) selectedApps + app.packageName
+                                                else selectedApps - app.packageName
+                                            selectedApps = next
+                                            GarusAppAccess.saveSelectedPackages(context, next)
+                                        }
+                                    )
+                                    Column(Modifier.weight(1f)) {
+                                        Text(app.label, color = Color.White)
+                                        Text(app.packageName, color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showAppAccessSettings = false }) { Text("Готово") }
+                }
+            )
         }
     }
 }
@@ -452,12 +580,23 @@ object JarvisApi {
         }
     }
 
+    private fun isEmulator(): Boolean =
+        android.os.Build.FINGERPRINT.startsWith("generic") ||
+            android.os.Build.MODEL.contains("Emulator", true) ||
+            android.os.Build.MODEL.contains("Android SDK", true) ||
+            android.os.Build.PRODUCT.contains("sdk", true)
+
     private fun post(path: String, body: org.json.JSONObject): String {
+        // 10.0.2.2 is an emulator-only host alias. On a real phone this would
+        // otherwise stall every non-local question for the old 15s connect timeout.
+        if (BuildConfig.BASE_URL.contains("10.0.2.2") && !isEmulator()) {
+            throw IllegalStateException("Серверный адрес 10.0.2.2 работает только в эмуляторе. Загрузите офлайн-модель или укажите адрес своего сервера.")
+        }
         val url = java.net.URL("${BuildConfig.BASE_URL}$path")
         val connection = (url.openConnection() as java.net.HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 15000
-            readTimeout = 60000
+            connectTimeout = 3500
+            readTimeout = 12000
             doOutput = true
             setRequestProperty("Content-Type", "application/json")
         }
