@@ -1,5 +1,6 @@
 package com.example.jarvis
 
+import android.app.ActivityManager
 import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
@@ -10,7 +11,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * Downloads a GGUF model once and runs it locally through llama.cpp JNI.
- * The model is deliberately kept outside the APK because it is about 1.1 GB.
+ * The language model remains a separate download; the Russian neural voice is bundled in the APK. The runtime target is up to 4 GB, subject to Android memory management.
  */
 class OfflineLlm(private val context: Context) {
     private val modelFile: File
@@ -20,8 +21,8 @@ class OfflineLlm(private val context: Context) {
 
     fun downloadModel(): Long {
         val request = DownloadManager.Request(Uri.parse(MODEL_URL))
-            .setTitle("JARVIS — офлайн-модель")
-            .setDescription("Загрузка языковой модели Qwen 2.5 1.5B")
+            .setTitle("Гарус — офлайн-модель")
+            .setDescription("Загрузка языковой модели Qwen3 1.7B")
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setAllowedOverMetered(true)
             .setAllowedOverRoaming(false)
@@ -30,21 +31,44 @@ class OfflineLlm(private val context: Context) {
         return manager.enqueue(request)
     }
 
-    suspend fun reply(prompt: String): String = withContext(Dispatchers.IO) {
+    /** Load model in the background before the first question, when voice mode is enabled. */
+    suspend fun prepare() = withContext(Dispatchers.IO) {
+        synchronized(modelLock) { ensureLoaded() }
+    }
+
+    suspend fun reply(prompt: String, history: String = "", deepReasoning: Boolean = false): String = withContext(Dispatchers.IO) {
+        synchronized(modelLock) {
+            ensureLoaded()
+            val contextualPrompt = if (history.isBlank()) prompt else {
+                "Предыдущие сообщения диалога:\n${history.takeLast(MAX_HISTORY_CHARS)}\n\nТекущий запрос пользователя:\n$prompt"
+            }
+            val reasoningMode = if (deepReasoning) " /think" else " /no_think"
+            nativeGenerate(contextualPrompt + reasoningMode)
+        }
+    }
+
+    private fun ensureLoaded() {
         if (!isModelDownloaded()) throw IllegalStateException("Офлайн-модель ещё не загружена.")
         if (!nativeReady) {
+            val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val memory = ActivityManager.MemoryInfo()
+            activityManager.getMemoryInfo(memory)
+            if (memory.lowMemory || memory.availMem < MIN_FREE_MEMORY_BYTES) {
+                throw IllegalStateException("Для запуска Гаруса нужно освободить не менее 1 ГБ оперативной памяти.")
+            }
             if (!nativeLoad(modelFile.absolutePath)) {
                 throw IllegalStateException("Не удалось загрузить локальную модель. Проверьте свободную память телефона.")
             }
             nativeReady = true
         }
-        nativeGenerate(prompt)
     }
 
     fun close() {
-        if (nativeReady) {
-            nativeUnload()
-            nativeReady = false
+        synchronized(modelLock) {
+            if (nativeReady) {
+                nativeUnload()
+                nativeReady = false
+            }
         }
     }
 
@@ -53,10 +77,13 @@ class OfflineLlm(private val context: Context) {
     private external fun nativeUnload()
 
     companion object {
-        const val MODEL_FILE = "qwen2.5-1.5b-instruct-q4_k_m.gguf"
-        const val MODEL_URL = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf"
-        private const val MIN_MODEL_BYTES = 900_000_000L
+        const val MODEL_FILE = "Qwen3-1.7B-Q4_K_M.gguf"
+        const val MODEL_URL = "https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf"
+        private const val MIN_MODEL_BYTES = 1_000_000_000L
+        private const val MIN_FREE_MEMORY_BYTES = 1024L * 1024L * 1024L
+        private const val MAX_HISTORY_CHARS = 900
         @Volatile private var nativeReady = false
+        private val modelLock = Any()
 
         init {
             System.loadLibrary("jarvis_llama")
