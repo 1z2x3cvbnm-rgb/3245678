@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -67,7 +68,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         tts = TextToSpeech(this, this)
         offlineSpeech = VoskOfflineRecognizer(applicationContext)
         setContent { JarvisScreen(
-            speak = { speak(it) },
+            speak = { text, onComplete -> speak(text, onComplete) },
             listen = { callback ->
                 onRecognized = callback
                 if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
@@ -110,8 +111,34 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         if (status == TextToSpeech.SUCCESS) tts?.language = Locale("ru", "RU")
     }
 
-    private fun speak(text: String) {
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "garus_reply")
+    private var utteranceCounter = 0
+
+    private fun speak(text: String, onComplete: () -> Unit) {
+        val engine = tts
+        if (engine == null) {
+            onComplete()
+            return
+        }
+        val utteranceId = "garus_reply_${++utteranceCounter}"
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) = Unit
+
+            override fun onDone(utteranceId: String?) {
+                if (utteranceId == this@MainActivity.utteranceIdForCallback) {
+                    runOnUiThread { onComplete() }
+                }
+            }
+
+            override fun onError(utteranceId: String?) {
+                if (utteranceId == this@MainActivity.utteranceIdForCallback) {
+                    runOnUiThread { onComplete() }
+                }
+            }
+
+            private val utteranceIdForCallback = utteranceId
+        })
+        val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+        if (result == TextToSpeech.ERROR) runOnUiThread { onComplete() }
     }
 
     private fun startListeningInternal() {
@@ -135,7 +162,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun JarvisScreen(
-    speak: (String) -> Unit,
+    speak: (String, () -> Unit) -> Unit,
     listen: ((String) -> Unit) -> Unit,
     stopListening: () -> Unit,
     startBackground: () -> Unit,
@@ -192,12 +219,13 @@ fun JarvisScreen(
         speechToken += 1
         val currentToken = speechToken
         speaking = true
-        speak(text)
-        scope.launch {
-            // Keep the microphone closed while Гарус speaks, preventing the
-            // recognizer from transcribing the assistant's own loudspeaker.
-            delay((text.length * 75L).coerceIn(900L, 8000L))
-            if (speechToken == currentToken) speaking = false
+        speak(text) {
+            // Resume on the actual TTS completion callback instead of estimating
+            // speech duration from text length.
+            scope.launch {
+                delay(120)
+                if (speechToken == currentToken) speaking = false
+            }
         }
     }
 
