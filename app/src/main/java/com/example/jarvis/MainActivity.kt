@@ -238,6 +238,25 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 }
 
+@Composable
+private fun StatusPill(label: String, value: String, ready: Boolean, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        color = if (ready) Color(0xFF12392F) else Color(0xFF332B20),
+        shape = RoundedCornerShape(9.dp)
+    ) {
+        Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+            Text(label, color = Color(0xFF9BB4C7), style = MaterialTheme.typography.labelSmall)
+            Text(
+                value,
+                color = if (ready) Color(0xFF8BE0B0) else Color(0xFFFFD18A),
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun JarvisScreen(
@@ -504,28 +523,54 @@ fun JarvisScreen(
         surface = Color(0xFF101F32)
     )) {
         Scaffold(containerColor = Color(0xFF07111F)) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 10.dp, vertical = 7.dp)) {
-                Text("ГАРУС", style = MaterialTheme.typography.titleLarge, color = Color(0xFF71D5FF))
-                Text("Персональный голосовой помощник", color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
+            Column(Modifier.fillMaxSize().padding(padding).imePadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(
-                            if (modelReady) "Офлайн-ИИ: встроен в APK" else "Офлайн-ИИ: модель отсутствует",
-                            color = if (modelReady) Color(0xFF75D69A) else Color.LightGray,
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                        Text("Русское распознавание: встроено, офлайн", color = Color(0xFF75D69A), style = MaterialTheme.typography.bodySmall)
-                        if (modelMessage.isNotBlank()) Text(modelMessage, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        Text("ГАРУС", style = MaterialTheme.typography.titleLarge, color = Color(0xFF71D5FF))
+                        Text("ОФЛАЙН-ПОМОЩНИК", color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
                     }
-                    if (voiceModelStatus.isNotBlank()) {
-                        Text(voiceModelStatus, color = if (voiceModelReady) Color(0xFF75D69A) else Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                    Surface(
+                        color = if (voiceMode) Color(0xFF123D50) else Color(0xFF17283A),
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Text(
+                            if (voiceMode) "● СЛУШАЮ" else "○ ОЖИДАНИЕ",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            color = if (voiceMode) Color(0xFF78D8FF) else Color.LightGray,
+                            style = MaterialTheme.typography.labelSmall
+                        )
                     }
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = Color(0xFF0D1C2C),
+                    shape = RoundedCornerShape(12.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1C3B54))
+                ) {
+                    Column(Modifier.padding(horizontal = 9.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StatusPill("ИИ", if (modelReady) "ВСТРОЕН" else "НЕТ МОДЕЛИ", modelReady, Modifier.weight(1f))
+                            StatusPill("РЕЧЬ", if (speechModelReady) "ГОТОВА" else "ЗАГРУЗКА", speechModelReady, Modifier.weight(1f))
+                            StatusPill("ГОЛОС", if (voiceModelReady) "ГОТОВ" else "ЗАГРУЗКА", voiceModelReady, Modifier.weight(1f))
+                        }
+                        Text(
+                            when {
+                                !speechModelReady -> speechModelStatus
+                                !voiceModelReady -> voiceModelStatus
+                                else -> modelMessage
+                            },
+                            color = Color.LightGray,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 2
+                        )
+                    }
+                }
+                Spacer(Modifier.height(7.dp))
                 val pulse = rememberInfiniteTransition(label = "jarvisPulse")
                 val glow by pulse.animateFloat(
                     initialValue = 0.72f, targetValue = 1f,
