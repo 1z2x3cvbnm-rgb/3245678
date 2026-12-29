@@ -38,8 +38,8 @@ Java_com_example_jarvis_OfflineLlm_nativeLoad(JNIEnv * env, jobject, jstring pat
 
     auto model_params = llama_model_default_params();
     model_params.n_gpu_layers = 0;
-    model_params.use_mmap = true;
-    model_params.use_mlock = false;
+    // llama.cpp uses memory mapping by default; the legacy use_mmap/use_mlock
+    // fields were removed from llama_model_params in current releases.
     g_model = llama_model_load_from_file(file, model_params);
     env->ReleaseStringUTFChars(path, file);
 
