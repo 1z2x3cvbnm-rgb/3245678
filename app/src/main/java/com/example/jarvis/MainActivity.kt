@@ -42,7 +42,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var offlineSpeech: VoskOfflineRecognizer
     private lateinit var neuralVoice: GarusNeuralVoice
     private val neuralVoiceReady = mutableStateOf(false)
-    private val neuralVoiceStatus = mutableStateOf("Нейросетевой голос не установлен.")
+    private val neuralVoiceStatus = mutableStateOf("Встроенный нейросетевой голос устанавливается…")
     private var onRecognized: ((String) -> Unit)? = null
     private var onPartialRecognized: ((String) -> Unit)? = null
     private var onSpeechState: ((String) -> Unit)? = null
@@ -78,7 +78,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             runCatching { neuralVoice.prepareIfInstalled() }
                 .onSuccess {
                     neuralVoiceReady.value = neuralVoice.isReady
-                    neuralVoiceStatus.value = if (neuralVoice.isReady) "Офлайн-голос Гаруса готов." else "Можно установить нейросетевой голос Дмитрий Medium."
+                    neuralVoiceStatus.value = if (neuralVoice.isReady) "Офлайн-голос Гаруса готов." else "Встроенный голос Дмитрий Medium готовится к запуску."
                 }
                 .onFailure { neuralVoiceStatus.value = "Не удалось инициализировать голос: ${it.message}" }
         }
@@ -531,7 +531,7 @@ fun JarvisScreen(
                     }
                     if (!voiceModelReady) {
                         OutlinedButton(onClick = downloadVoice) {
-                            Text("Скачать нейроголос (около 65 МБ)")
+                            Text("Установить встроенный голос")
                         }
                     }
                 }
