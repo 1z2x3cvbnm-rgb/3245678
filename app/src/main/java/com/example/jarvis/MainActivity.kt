@@ -42,7 +42,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var offlineSpeech: VoskOfflineRecognizer
     private lateinit var neuralVoice: GarusNeuralVoice
     private val neuralVoiceReady = mutableStateOf(false)
-    private val neuralVoiceStatus = mutableStateOf("Встроенный нейросетевой голос устанавливается…")
+    private val neuralVoiceStatus = mutableStateOf("Голосовая модель: подготовка…")
+    private val speechModelReady = mutableStateOf(false)
+    private val speechModelStatus = mutableStateOf("Русское распознавание: подготовка…")
     private var onRecognized: ((String) -> Unit)? = null
     private var onPartialRecognized: ((String) -> Unit)? = null
     private var onSpeechState: ((String) -> Unit)? = null
@@ -75,16 +77,43 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         offlineSpeech = VoskOfflineRecognizer(applicationContext)
         neuralVoice = GarusNeuralVoice(applicationContext)
         lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { offlineSpeech.prepare() }
+                .onSuccess {
+                    runOnUiThread {
+                        speechModelReady.value = true
+                        speechModelStatus.value = "Русская речь готова · офлайн"
+                    }
+                }
+                .onFailure { error ->
+                    runOnUiThread {
+                        speechModelReady.value = false
+                        speechModelStatus.value = "Ошибка русской речи: ${error.message ?: "неизвестная ошибка"}"
+                    }
+                    android.util.Log.e("GARUS-ASR", "Could not preload Russian model", error)
+                }
+        }
+        lifecycleScope.launch(Dispatchers.IO) {
             runCatching { neuralVoice.prepareIfInstalled() }
                 .onSuccess {
-                    neuralVoiceReady.value = neuralVoice.isReady
-                    neuralVoiceStatus.value = if (neuralVoice.isReady) "Офлайн-голос Гаруса готов." else "Встроенный голос Дмитрий Medium готовится к запуску."
+                    runOnUiThread {
+                        neuralVoiceReady.value = neuralVoice.isReady
+                        neuralVoiceStatus.value = if (neuralVoice.isReady) "Голос Гаруса готов · офлайн"
+                            else "Голосовая модель найдена, но движок не запущен."
+                    }
                 }
-                .onFailure { neuralVoiceStatus.value = "Не удалось инициализировать голос: ${it.message}" }
+                .onFailure { error ->
+                    runOnUiThread {
+                        neuralVoiceReady.value = false
+                        neuralVoiceStatus.value = "Ошибка голоса: ${error.message ?: "неизвестная ошибка"}"
+                    }
+                    android.util.Log.e("GARUS-TTS", "Could not initialize bundled voice", error)
+                }
         }
         setContent { JarvisScreen(
             voiceModelReady = neuralVoiceReady.value,
             voiceModelStatus = neuralVoiceStatus.value,
+            speechModelReady = speechModelReady.value,
+            speechModelStatus = speechModelStatus.value,
             downloadVoice = {
                 lifecycleScope.launch {
                     try {
@@ -110,10 +139,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             onVoiceModeStarted = { /* The bundled Russian recognizer is initialized on first use. */ },
             runCommand = { command -> executeCommand(command) }
         ) }
-        lifecycleScope.launch(Dispatchers.IO) {
-            runCatching { offlineSpeech.prepare() }
-                .onFailure { android.util.Log.e("GARUS-ASR", "Could not preload Russian model", it) }
-        }
     }
 
     private fun startBackgroundWakeService() {
@@ -218,6 +243,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 fun JarvisScreen(
     voiceModelReady: Boolean,
     voiceModelStatus: String,
+    speechModelReady: Boolean,
+    speechModelStatus: String,
     downloadVoice: () -> Unit,
     speak: (String, () -> Unit) -> Unit,
     listen: ((String) -> Unit, (String) -> Unit, (String) -> Unit) -> Unit,
