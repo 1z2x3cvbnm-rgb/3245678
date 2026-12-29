@@ -384,7 +384,7 @@ fun JarvisScreen(
 
                     if (!wakeWordHeard) {
                         val activation = Regex("гаруса|гаррус|гарусь|гарусс|гаруз|гарус")
-                            .find(lower)
+                            .find(phrase.lowercase(Locale("ru", "RU")))
                         if (activation != null) {
                             wakeWordHeard = true
                             val command = phrase.removeRange(activation.range)
