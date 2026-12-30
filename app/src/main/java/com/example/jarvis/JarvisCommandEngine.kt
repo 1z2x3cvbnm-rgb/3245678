@@ -106,16 +106,23 @@ class JarvisCommandEngine(private val context: Context) {
                 command == "запусти музыку" || command == "воспроизведи музыку" ||
                 command == "вруби музыку" || command == "играй музыку" ||
                 command == "включи песню" || command == "начни воспроизведение" ->
-                return controlMusic(KeyEvent.KEYCODE_MEDIA_PLAY, "Запускаю музыку.")
+                return controlMedia(KeyEvent.KEYCODE_MEDIA_PLAY, "Запускаю аудио.", "audio")
+            containsAny(command, "открой видео", "запусти видео", "включи видео", "видеоплеер", "видео плеер") ->
+                return controlMedia(KeyEvent.KEYCODE_MEDIA_PLAY, "Открываю видеоплеер.", "video")
             containsAny(command, "продолжи музыку", "включи плеер", "продолжи воспроизведение",
-                "возобнови музыку", "играй дальше") ->
-                return controlMusic(KeyEvent.KEYCODE_MEDIA_PLAY, "Отправляю команду воспроизведения.")
-            containsAny(command, "пауза музыки", "поставь музыку на паузу", "останови музыку") ->
-                return controlMusic(KeyEvent.KEYCODE_MEDIA_PAUSE, "Ставлю воспроизведение на паузу.")
-            containsAny(command, "следующий трек", "следующая песня", "переключи песню") ->
-                return controlMusic(KeyEvent.KEYCODE_MEDIA_NEXT, "Переключаю на следующий трек.")
-            containsAny(command, "предыдущий трек", "предыдущая песня") ->
-                return controlMusic(KeyEvent.KEYCODE_MEDIA_PREVIOUS, "Возвращаю предыдущий трек.")
+                "возобнови музыку", "играй дальше", "продолжи видео", "возобнови видео", "продолжи просмотр") ->
+                return controlMedia(KeyEvent.KEYCODE_MEDIA_PLAY, "Продолжаю воспроизведение.")
+            containsAny(command, "пауза музыки", "поставь музыку на паузу", "останови музыку",
+                "пауза видео", "поставь видео на паузу", "останови видео", "пауза", "приостанови") ->
+                return controlMedia(KeyEvent.KEYCODE_MEDIA_PAUSE, "Ставлю воспроизведение на паузу.")
+            containsAny(command, "следующий трек", "следующая песня", "переключи песню", "следующее видео", "следующее") ->
+                return controlMedia(KeyEvent.KEYCODE_MEDIA_NEXT, "Переключаю вперёд.")
+            containsAny(command, "предыдущий трек", "предыдущая песня", "предыдущее видео", "предыдущее") ->
+                return controlMedia(KeyEvent.KEYCODE_MEDIA_PREVIOUS, "Переключаю назад.")
+            containsAny(command, "перемотай вперед", "перемотай вперёд", "вперед на 10 секунд", "вперёд на 10 секунд") ->
+                return controlMedia(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, "Перематываю вперёд.")
+            containsAny(command, "перемотай назад", "назад на 10 секунд", "отмотай назад") ->
+                return controlMedia(KeyEvent.KEYCODE_MEDIA_REWIND, "Перематываю назад.")
             command.contains("громкость максимум") || command.contains("громкость на максимум") ||
                 command.contains("звук на максимум") || command.contains("громкость сто") ||
                 command.contains("громкость на сто") || command.contains("звук сто") -> {
@@ -262,44 +269,59 @@ class JarvisCommandEngine(private val context: Context) {
         manager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
     }
 
-    private fun controlMusic(keyCode: Int, message: String): String {
+    /**
+     * Media key events are dispatched to Android's currently active media session.
+     * This lets the foreground audio or video player handle play/pause/skip without
+     * hard-coding player-specific APIs. A configured player is launched only when
+     * playback is not active.
+     */
+    private fun controlMedia(keyCode: Int, message: String, kind: String? = null): String {
         return try {
             val manager = audio()
             if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY && !manager.isMusicActive) {
-                val opened = openMusicApp()
-                if (opened.startsWith("Не нашёл")) return opened
+                val opened = openPreferredPlayer(kind ?: "audio")
+                if (!opened.startsWith("Открываю")) return opened
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                     runCatching { sendMediaKey(keyCode) }
-                }, 1200L)
-                "Открыл музыкальный плеер и отправил команду воспроизведения."
+                }, 1400L)
+                opened
             } else {
                 sendMediaKey(keyCode)
                 message
             }
         } catch (_: Exception) {
-            "Не удалось управлять воспроизведением. Проверьте, что музыкальный плеер запущен."
+            "Не удалось управлять воспроизведением. Убедитесь, что плеер открыт."
         }
     }
 
-    private fun openMusicApp(): String {
-        // Never use VK as a generic music fallback: it was being opened unexpectedly.
-        // Only launch apps that are explicitly music players.
+    private fun openPreferredPlayer(kind: String): String {
+        val prefs = context.getSharedPreferences("jarvis_memory", 0)
+        val key = if (kind == "video") "default_video_player" else "default_audio_player"
+        val configured = prefs.getString(key, null)?.trim().orEmpty()
         val pm = context.packageManager
-        val candidates = listOf(
-            "ru.yandex.music",
-            "com.google.android.apps.youtube.music",
-            "com.spotify.music",
-            "com.google.android.music"
-        )
+        val candidates = buildList {
+            if (configured.isNotBlank()) add(configured)
+            if (kind == "audio") {
+                addAll(listOf("ru.yandex.music", "com.google.android.apps.youtube.music", "com.spotify.music", "com.google.android.music"))
+            } else {
+                addAll(listOf("com.google.android.youtube", "com.mxtech.videoplayer.ad", "org.videolan.vlc", "com.google.android.videos"))
+            }
+        }.distinct()
         for (packageName in candidates) {
             val intent = pm.getLaunchIntentForPackage(packageName) ?: continue
             return try {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(intent)
-                "Открываю музыкальный плеер."
+                val label = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString() }
+                    .getOrDefault(if (kind == "video") "видеоплеер" else "аудиоплеер")
+                "Открываю $label."
             } catch (_: Exception) { continue }
         }
-        return "Не нашёл отдельный музыкальный плеер. Установите Яндекс Музыку, YouTube Music или Spotify. VK автоматически открывать не буду."
+        return if (kind == "video") {
+            "Не найден видеоплеер. Выберите установленное приложение в настройках Тени."
+        } else {
+            "Не найден аудиоплеер. Выберите установленное приложение в настройках Тени."
+        }
     }
 
     private fun openInstalledApp(query: String): String {
