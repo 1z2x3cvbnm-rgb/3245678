@@ -465,8 +465,7 @@ fun JarvisScreen(
                 if (phrase.isNotBlank() && voiceMode) {
                     asrStatus = "Распознано: $phrase"
                     val lower = phrase.lowercase(Locale("ru", "RU"))
-                        .replace("тени", "тень")
-                        .replace("тэн", "тень")
+                        .replace(Regex("(?<![а-яё])(?:тени|тэн|тен)(?![а-яё])"), "тень")
             
                     if (lower.contains("стоп прослушивание") ||
                         lower.contains("выключись тень") ||
