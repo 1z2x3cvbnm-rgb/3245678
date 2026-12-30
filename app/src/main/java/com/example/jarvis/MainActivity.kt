@@ -891,6 +891,14 @@ private fun SettingsPanel(
             if (saved != null) saved.keys().forEach { key -> add(EditableAlias(key, saved.optString(key))) }
         }
     }
+    val pronunciationAliases = remember {
+        mutableStateListOf<EditableAlias>().apply {
+            val saved = runCatching { org.json.JSONObject(prefs.getString("voice_pronunciations", "{}")) }.getOrNull()
+            if (saved != null) saved.keys().forEach { key -> add(EditableAlias(key, saved.optString(key))) }
+        }
+    }
+    var newPronunciation by remember { mutableStateOf("") }
+    var newPronouncedText by remember { mutableStateOf("") }
     var newCommand by remember { mutableStateOf("") }
     var newCommandTarget by remember { mutableStateOf("") }
     var newAppAlias by remember { mutableStateOf("") }
@@ -909,6 +917,13 @@ private fun SettingsPanel(
             json.put(it.phrase.trim(), it.target.trim())
         }
         prefs.edit().putString("custom_app_aliases", json.toString()).apply()
+    }
+    fun savePronunciations() {
+        val json = org.json.JSONObject()
+        pronunciationAliases.filter { it.phrase.isNotBlank() && it.target.isNotBlank() }.forEach {
+            json.put(it.phrase.trim(), it.target.trim())
+        }
+        prefs.edit().putString("voice_pronunciations", json.toString()).apply()
     }
 
     Dialog(onDismissRequest = onClose) {
@@ -965,6 +980,41 @@ private fun SettingsPanel(
                     voice.setVoiceProfile(pitch, speed, roughness, electronic, modulation)
                     previewVoice("Проверка голоса. Я Тень. Сейчас вы слышите выбранные параметры моего голоса.")
                 }) { Text("Прослушать голос") }
+
+                HorizontalDivider(color = Color(0xFF28506B))
+                Text("ПРОИЗНОШЕНИЕ И УДАРЕНИЯ", color = Color(0xFF71D5FF), style = MaterialTheme.typography.titleMedium)
+                Text("Задай собственное произношение для слов, в которых голос ошибается. Для обозначения ударения можно использовать знак ´: например, «звонит» → «звони́т».", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                pronunciationAliases.forEachIndexed { index, item ->
+                    Column(Modifier.fillMaxWidth().background(Color(0xFF10263B), RoundedCornerShape(10.dp)).padding(8.dp)) {
+                        OutlinedTextField(
+                            value = item.phrase,
+                            onValueChange = { pronunciationAliases[index] = item.copy(phrase = it); savePronunciations() },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Исходное слово или фраза") },
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = item.target,
+                            onValueChange = { pronunciationAliases[index] = item.copy(target = it); savePronunciations() },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Как произносить") },
+                            singleLine = true
+                        )
+                        TextButton(onClick = { pronunciationAliases.removeAt(index); savePronunciations() }) { Text("Удалить правило") }
+                    }
+                }
+                OutlinedTextField(value = newPronunciation, onValueChange = { newPronunciation = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Слово с ошибочным ударением") }, singleLine = true)
+                OutlinedTextField(value = newPronouncedText, onValueChange = { newPronouncedText = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Правильное произношение") }, singleLine = true)
+                Button(
+                    onClick = {
+                        if (newPronunciation.isNotBlank() && newPronouncedText.isNotBlank()) {
+                            pronunciationAliases.add(EditableAlias(newPronunciation.trim(), newPronouncedText.trim()))
+                            savePronunciations()
+                            newPronunciation = ""; newPronouncedText = ""
+                        }
+                    },
+                    enabled = newPronunciation.isNotBlank() && newPronouncedText.isNotBlank()
+                ) { Text("Добавить правило произношения") }
 
                 HorizontalDivider(color = Color(0xFF28506B))
                 Text("ОСНОВНЫЕ МЕДИАПЛЕЕРЫ", color = Color(0xFF71D5FF), style = MaterialTheme.typography.titleMedium)
