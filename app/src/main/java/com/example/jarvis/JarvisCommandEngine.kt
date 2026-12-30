@@ -281,12 +281,18 @@ class JarvisCommandEngine(private val context: Context) {
 
         val aliases = mapOf(
             "мобайл лэджендс" to "com.mobile.legends",
+            "мобайл леджендс" to "com.mobile.legends",
             "мобайл легендс" to "com.mobile.legends",
+            "мобайл легендсс" to "com.mobile.legends",
             "мобиль лэджендс" to "com.mobile.legends",
+            "мобиль леджендс" to "com.mobile.legends",
             "мобильные легенды" to "com.mobile.legends",
             "mobile legends" to "com.mobile.legends",
             "галерея" to "com.google.android.apps.photos",
+            "галерею" to "com.google.android.apps.photos",
             "фото" to "com.google.android.apps.photos",
+            "фотографии" to "com.google.android.apps.photos",
+            "фотографии" to "com.google.android.apps.photos",
             "камера" to "com.android.camera",
             "калькулятор" to "com.google.android.calculator",
             "файлы" to "com.google.android.documentsui",
