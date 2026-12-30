@@ -292,7 +292,6 @@ class JarvisCommandEngine(private val context: Context) {
             "галерею" to "com.google.android.apps.photos",
             "фото" to "com.google.android.apps.photos",
             "фотографии" to "com.google.android.apps.photos",
-            "фотографии" to "com.google.android.apps.photos",
             "камера" to "com.android.camera",
             "калькулятор" to "com.google.android.calculator",
             "файлы" to "com.google.android.documentsui",
@@ -330,17 +329,20 @@ class JarvisCommandEngine(private val context: Context) {
             "яндекс" to "ru.yandex.music"
         )
 
-        val targetPackage = aliases[wanted]
-        if (targetPackage != null) {
-            val direct = pm.getLaunchIntentForPackage(targetPackage)
-            if (direct != null) {
-                direct.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(direct)
-                val label = runCatching {
-                    pm.getApplicationLabel(pm.getApplicationInfo(targetPackage, 0)).toString()
-                }.getOrDefault(query)
-                return "Открываю $label."
-            }
+        val packageCandidates = when (wanted) {
+            "галерея", "галерею", "фото", "фотографии" -> listOf(
+                "com.oplus.gallery", "com.coloros.gallery3d", "com.google.android.apps.photos"
+            )
+            else -> listOfNotNull(aliases[wanted])
+        }
+        for (packageName in packageCandidates) {
+            val direct = pm.getLaunchIntentForPackage(packageName) ?: continue
+            direct.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(direct)
+            val label = runCatching {
+                pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
+            }.getOrDefault(query)
+            return "Открываю $label."
         }
 
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
