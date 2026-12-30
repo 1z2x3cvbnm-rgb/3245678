@@ -19,6 +19,9 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.max
+import kotlin.math.PI
+import kotlin.math.sin
+import kotlin.math.tanh
 
 /**
  * Fully local Russian neural voice based on the open Piper Dmitri model.
@@ -157,8 +160,33 @@ class GarusNeuralVoice(private val context: Context) {
                 phonemeCodepoints = phonemes
             }
             val audio = tts.generateWithConfig("", config)
-            play(audio.samples, audio.sampleRate)
+            play(addElectronicTone(audio.samples, audio.sampleRate), audio.sampleRate)
         }
+    }
+
+
+    /**
+     * Mild offline voice shaping: a small pitch drop plus restrained 42 Hz
+     * amplitude modulation and soft saturation for a subtle electronic timbre.
+     */
+    private fun addElectronicTone(input: FloatArray, sampleRate: Int): FloatArray {
+        if (input.isEmpty() || sampleRate <= 0) return input
+        val pitchFactor = 0.96
+        val outputSize = (input.size / pitchFactor).toInt().coerceAtLeast(1)
+        val output = FloatArray(outputSize)
+        val normalizer = tanh(1.12)
+        for (i in output.indices) {
+            val source = i * pitchFactor
+            val left = source.toInt().coerceIn(0, input.lastIndex)
+            val right = (left + 1).coerceAtMost(input.lastIndex)
+            val fraction = (source - left).toFloat()
+            val shifted = input[left] * (1f - fraction) + input[right] * fraction
+            val phase = 2.0 * PI * 42.0 * i / sampleRate
+            val modulation = 1.0 + 0.012 * sin(phase)
+            output[i] = (tanh((shifted * modulation * 1.12).toDouble()) / normalizer)
+                .toFloat().coerceIn(-1f, 1f)
+        }
+        return output
     }
 
     private fun play(samples: FloatArray, sampleRate: Int) {
