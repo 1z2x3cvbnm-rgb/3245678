@@ -15,12 +15,16 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
+import androidx.compose.ui.window.Dialog
 import androidx.compose.runtime.*
 import androidx.compose.animation.core.*
 import androidx.compose.ui.Alignment
@@ -292,6 +296,7 @@ fun JarvisScreen(
     GarusAppAccess.ensureDefaultPackages(context, installedApps.map { it.packageName }.toSet())
     var selectedApps by remember { mutableStateOf(GarusAppAccess.selectedPackages(context)) }
     var showAppAccessSettings by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     // The GGUF is bundled in the APK and copied into private storage on first launch.
     LaunchedEffect(voiceInitializationComplete) {
         if (!voiceInitializationComplete) return@LaunchedEffect
@@ -556,16 +561,21 @@ fun JarvisScreen(
                         Text("ТЕНЬ", style = MaterialTheme.typography.titleLarge, color = Color(0xFF71D5FF))
                         Text("ОФЛАЙН-ПОМОЩНИК", color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
                     }
-                    Surface(
-                        color = if (voiceMode) Color(0xFF123D50) else Color(0xFF17283A),
-                        shape = RoundedCornerShape(20.dp)
-                    ) {
-                        Text(
-                            if (voiceMode) "● СЛУШАЮ" else "○ ОЖИДАНИЕ",
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            color = if (voiceMode) Color(0xFF78D8FF) else Color.LightGray,
-                            style = MaterialTheme.typography.labelSmall
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Surface(
+                            color = if (voiceMode) Color(0xFF123D50) else Color(0xFF17283A),
+                            shape = RoundedCornerShape(20.dp)
+                        ) {
+                            Text(
+                                if (voiceMode) "● СЛУШАЮ" else "○ ОЖИДАНИЕ",
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                color = if (voiceMode) Color(0xFF78D8FF) else Color.LightGray,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                        IconButton(onClick = { showSettings = true }) {
+                            Icon(Icons.Default.Settings, contentDescription = "Настройки Тени", tint = Color(0xFF71D5FF))
+                        }
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -740,6 +750,15 @@ fun JarvisScreen(
                 }
             }
         }
+        if (showSettings) {
+            SettingsPanel(
+                prefs = prefs,
+                voice = remember { context.let { GarusNeuralVoice(it.applicationContext) } },
+                previewVoice = { phrase -> speak(phrase) {} },
+                installedAppChoices = installedApps.map { "${it.label} · ${it.packageName}" },
+                onClose = { showSettings = false }
+            )
+        }
         if (showAppAccessSettings) {
             AlertDialog(
                 onDismissRequest = { showAppAccessSettings = false },
@@ -832,5 +851,155 @@ object JarvisApi {
         if (responseCode !in 200..299) throw IllegalStateException(response)
         return if (path == "/chat") org.json.JSONObject(response).optString("answer", "Не получил ответ.")
         else response
+    }
+}
+
+
+private data class EditableAlias(val phrase: String, val target: String)
+
+@Composable
+private fun SettingsPanel(
+    prefs: android.content.SharedPreferences,
+    voice: GarusNeuralVoice,
+    previewVoice: (String) -> Unit,
+    installedAppChoices: List<String>,
+    onClose: () -> Unit
+) {
+    var pitch by remember { mutableFloatStateOf(prefs.getFloat("voice_pitch", 0.82f).coerceIn(0.72f, 1.0f)) }
+    var roughness by remember { mutableFloatStateOf(prefs.getFloat("voice_roughness", 1.38f).coerceIn(1.0f, 1.8f)) }
+    val commandAliases = remember {
+        mutableStateListOf<EditableAlias>().apply {
+            val saved = runCatching { org.json.JSONArray(prefs.getString("custom_command_aliases", "[]")) }.getOrNull()
+            if (saved != null) for (i in 0 until saved.length()) {
+                val item = saved.optJSONObject(i) ?: continue
+                add(EditableAlias(item.optString("phrase"), item.optString("target")))
+            }
+        }
+    }
+    val appAliases = remember {
+        mutableStateListOf<EditableAlias>().apply {
+            val saved = runCatching { org.json.JSONObject(prefs.getString("custom_app_aliases", "{}")) }.getOrNull()
+            if (saved != null) saved.keys().forEach { key -> add(EditableAlias(key, saved.optString(key))) }
+        }
+    }
+    var newCommand by remember { mutableStateOf("") }
+    var newCommandTarget by remember { mutableStateOf("") }
+    var newAppAlias by remember { mutableStateOf("") }
+    var newAppTarget by remember { mutableStateOf("") }
+
+    fun saveCommands() {
+        val array = org.json.JSONArray()
+        commandAliases.filter { it.phrase.isNotBlank() && it.target.isNotBlank() }.forEach {
+            array.put(org.json.JSONObject().put("phrase", it.phrase.trim()).put("target", it.target.trim()))
+        }
+        prefs.edit().putString("custom_command_aliases", array.toString()).apply()
+    }
+    fun saveAppAliases() {
+        val json = org.json.JSONObject()
+        appAliases.filter { it.phrase.isNotBlank() && it.target.isNotBlank() }.forEach {
+            json.put(it.phrase.trim(), it.target.trim())
+        }
+        prefs.edit().putString("custom_app_aliases", json.toString()).apply()
+    }
+
+    Dialog(onDismissRequest = onClose) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().heightIn(max = 720.dp),
+            color = Color(0xFF0B1929),
+            shape = RoundedCornerShape(20.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF28506B))
+        ) {
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("НАСТРОЙКИ ТЕНИ", color = Color(0xFF71D5FF), style = MaterialTheme.typography.titleLarge)
+                        Text("Голос · команды · названия приложений", color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
+                    }
+                    TextButton(onClick = onClose) { Text("Закрыть") }
+                }
+                HorizontalDivider(color = Color(0xFF28506B))
+                Text("ГОЛОС", color = Color(0xFF71D5FF), style = MaterialTheme.typography.titleMedium)
+                Text("Высота тембра", color = Color.White)
+                Text(if (pitch < 0.82f) "Низкий и глубокий" else if (pitch < 0.93f) "Низкий" else "Естественный", color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
+                Slider(value = pitch, onValueChange = {
+                    pitch = it
+                    voice.setVoiceProfile(pitch, roughness)
+                    prefs.edit().putFloat("voice_pitch", pitch).apply()
+                }, valueRange = 0.72f..1.0f)
+                Text("Грубость / насыщенность", color = Color.White)
+                Text(String.format(Locale.US, "%.2f", roughness), color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
+                Slider(value = roughness, onValueChange = {
+                    roughness = it
+                    voice.setVoiceProfile(pitch, roughness)
+                    prefs.edit().putFloat("voice_roughness", roughness).apply()
+                }, valueRange = 1.0f..1.8f)
+                OutlinedButton(onClick = { voice.setVoiceProfile(pitch, roughness); previewVoice("Проверка голоса. Я Тень. Настройки тембра сохранены.") }) {
+                    Text("Прослушать голос")
+                }
+
+                HorizontalDivider(color = Color(0xFF28506B))
+                Text("СВОИ КОМАНДЫ", color = Color(0xFF71D5FF), style = MaterialTheme.typography.titleMedium)
+                Text("Добавь фразу, которую будешь произносить, и приложение, которое нужно открыть. Например: «запусти игру» → Mobile Legends.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                commandAliases.forEachIndexed { index, item ->
+                    Column(Modifier.fillMaxWidth().background(Color(0xFF10263B), RoundedCornerShape(10.dp)).padding(8.dp)) {
+                        OutlinedTextField(
+                            value = item.phrase,
+                            onValueChange = { commandAliases[index] = item.copy(phrase = it); saveCommands() },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Голосовая команда") },
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = item.target,
+                            onValueChange = { commandAliases[index] = item.copy(target = it); saveCommands() },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Название приложения") },
+                            supportingText = { Text("Можно указать название или package ID", color = Color.LightGray) },
+                            singleLine = true
+                        )
+                        TextButton(onClick = { commandAliases.removeAt(index); saveCommands() }) { Text("Удалить команду") }
+                    }
+                }
+                OutlinedTextField(value = newCommand, onValueChange = { newCommand = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Новая команда") }, singleLine = true)
+                OutlinedTextField(value = newCommandTarget, onValueChange = { newCommandTarget = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Открываемое приложение") }, supportingText = { Text("Установленные: " + installedAppChoices.take(12).joinToString(", "), color = Color.LightGray) })
+                Button(
+                    onClick = {
+                        if (newCommand.isNotBlank() && newCommandTarget.isNotBlank()) {
+                            commandAliases.add(EditableAlias(newCommand.trim(), newCommandTarget.trim()))
+                            saveCommands()
+                            newCommand = ""; newCommandTarget = ""
+                        }
+                    },
+                    enabled = newCommand.isNotBlank() && newCommandTarget.isNotBlank()
+                ) { Text("Добавить команду") }
+
+                HorizontalDivider(color = Color(0xFF28506B))
+                Text("НАЗВАНИЯ ПРИЛОЖЕНИЙ", color = Color(0xFF71D5FF), style = MaterialTheme.typography.titleMedium)
+                Text("Добавь удобное имя или вариант произношения. Например, «легенда» → Mobile Legends.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                appAliases.forEachIndexed { index, item ->
+                    Column(Modifier.fillMaxWidth().background(Color(0xFF10263B), RoundedCornerShape(10.dp)).padding(8.dp)) {
+                        OutlinedTextField(value = item.phrase, onValueChange = { appAliases[index] = item.copy(phrase = it); saveAppAliases() }, modifier = Modifier.fillMaxWidth(), label = { Text("Как Тень должен услышать") }, singleLine = true)
+                        OutlinedTextField(value = item.target, onValueChange = { appAliases[index] = item.copy(target = it); saveAppAliases() }, modifier = Modifier.fillMaxWidth(), label = { Text("Настоящее название приложения / package ID") }, singleLine = true)
+                        TextButton(onClick = { appAliases.removeAt(index); saveAppAliases() }) { Text("Удалить название") }
+                    }
+                }
+                OutlinedTextField(value = newAppAlias, onValueChange = { newAppAlias = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Новое произношение / имя") }, singleLine = true)
+                OutlinedTextField(value = newAppTarget, onValueChange = { newAppTarget = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Установленное приложение или package ID") }, supportingText = { Text("Примеры: Mobile Legends, com.mobile.legends", color = Color.LightGray) })
+                Button(
+                    onClick = {
+                        if (newAppAlias.isNotBlank() && newAppTarget.isNotBlank()) {
+                            appAliases.add(EditableAlias(newAppAlias.trim(), newAppTarget.trim()))
+                            saveAppAliases()
+                            newAppAlias = ""; newAppTarget = ""
+                        }
+                    },
+                    enabled = newAppAlias.isNotBlank() && newAppTarget.isNotBlank()
+                ) { Text("Добавить название") }
+                Text("Настройки сохраняются на телефоне и работают офлайн.", color = Color(0xFF8BE0B0), style = MaterialTheme.typography.labelSmall)
+            }
+        }
     }
 }
