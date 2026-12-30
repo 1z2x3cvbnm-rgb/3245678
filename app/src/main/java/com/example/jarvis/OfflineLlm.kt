@@ -1,50 +1,93 @@
 package com.example.jarvis
 
-import android.app.DownloadManager
+import android.app.ActivityManager
 import android.content.Context
-import android.net.Uri
-import android.os.Environment
 import java.io.File
+import java.io.FileOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Downloads a GGUF model once and runs it locally through llama.cpp JNI.
- * The model is deliberately kept outside the APK because it is about 1.1 GB.
+ * Fully bundled local GGUF model. No network or DownloadManager is used.
+ * The APK contains Qwen3; first launch copies it into private app storage.
  */
 class OfflineLlm(private val context: Context) {
     private val modelFile: File
-        get() = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), MODEL_FILE)
+        get() = File(File(context.filesDir, "models"), MODEL_FILE)
 
-    fun isModelDownloaded(): Boolean = modelFile.exists() && modelFile.length() > MIN_MODEL_BYTES
-
-    fun downloadModel(): Long {
-        val request = DownloadManager.Request(Uri.parse(MODEL_URL))
-            .setTitle("JARVIS — офлайн-модель")
-            .setDescription("Загрузка языковой модели Qwen 2.5 1.5B")
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setAllowedOverMetered(true)
-            .setAllowedOverRoaming(false)
-            .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, MODEL_FILE)
-        val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        return manager.enqueue(request)
+    fun isModelDownloaded(): Boolean {
+        if (modelFile.isFile && modelFile.length() > MIN_MODEL_BYTES) return true
+        return runCatching {
+            context.assets.open(MODEL_FILE).use { it.read() >= 0 }
+        }.getOrDefault(false)
     }
 
-    suspend fun reply(prompt: String): String = withContext(Dispatchers.IO) {
-        if (!isModelDownloaded()) throw IllegalStateException("Офлайн-модель ещё не загружена.")
+    /** Copy the model bundled in the APK before initializing llama.cpp. */
+    private fun installBundledModel() {
+        if (modelFile.isFile && modelFile.length() > MIN_MODEL_BYTES) return
+        val modelDirectory = modelFile.parentFile ?: error("Не удалось определить каталог модели.")
+        modelDirectory.mkdirs()
+        val available = modelDirectory.usableSpace
+        if (available < MIN_MODEL_BYTES + MIN_INSTALL_RESERVE_BYTES) {
+            throw IllegalStateException("Для установки встроенной модели нужно освободить не менее 1,5 ГБ памяти телефона.")
+        }
+        val temporary = File(modelDirectory, "$MODEL_FILE.installing")
+        temporary.delete()
+        context.assets.open(MODEL_FILE).use { input ->
+            FileOutputStream(temporary).use { output -> input.copyTo(output, 1024 * 1024) }
+        }
+        if (temporary.length() <= MIN_MODEL_BYTES) {
+            temporary.delete()
+            throw IllegalStateException("Встроенная языковая модель неполная.")
+        }
+        if (modelFile.exists() && !modelFile.delete()) {
+            temporary.delete()
+            throw IllegalStateException("Не удалось заменить старую языковую модель.")
+        }
+        if (!temporary.renameTo(modelFile)) {
+            temporary.delete()
+            throw IllegalStateException("Не удалось сохранить языковую модель во внутреннюю память.")
+        }
+    }
+
+    /** Load model in the background before the first question. */
+    suspend fun prepare() = withContext(Dispatchers.IO) {
+        synchronized(modelLock) { ensureLoaded() }
+    }
+
+    suspend fun reply(prompt: String, history: String = "", deepReasoning: Boolean = false): String = withContext(Dispatchers.IO) {
+        synchronized(modelLock) {
+            ensureLoaded()
+            val contextualPrompt = if (history.isBlank()) prompt else {
+                "Предыдущие сообщения диалога:\n${history.takeLast(MAX_HISTORY_CHARS)}\n\nТекущий запрос пользователя:\n$prompt"
+            }
+            val reasoningMode = if (deepReasoning) " /think" else " /no_think"
+            nativeGenerate(contextualPrompt + reasoningMode)
+        }
+    }
+
+    private fun ensureLoaded() {
+        installBundledModel()
         if (!nativeReady) {
+            val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val memory = ActivityManager.MemoryInfo()
+            activityManager.getMemoryInfo(memory)
+            if (memory.lowMemory || memory.availMem < MIN_FREE_MEMORY_BYTES) {
+                throw IllegalStateException("Для запуска Тени нужно освободить не менее 1 ГБ оперативной памяти.")
+            }
             if (!nativeLoad(modelFile.absolutePath)) {
                 throw IllegalStateException("Не удалось загрузить локальную модель. Проверьте свободную память телефона.")
             }
             nativeReady = true
         }
-        nativeGenerate(prompt)
     }
 
     fun close() {
-        if (nativeReady) {
-            nativeUnload()
-            nativeReady = false
+        synchronized(modelLock) {
+            if (nativeReady) {
+                nativeUnload()
+                nativeReady = false
+            }
         }
     }
 
@@ -53,10 +96,13 @@ class OfflineLlm(private val context: Context) {
     private external fun nativeUnload()
 
     companion object {
-        const val MODEL_FILE = "qwen2.5-1.5b-instruct-q4_k_m.gguf"
-        const val MODEL_URL = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf"
-        private const val MIN_MODEL_BYTES = 900_000_000L
+        const val MODEL_FILE = "Qwen3-1.7B-Q4_K_M.gguf"
+        private const val MIN_MODEL_BYTES = 1_000_000_000L
+        private const val MIN_INSTALL_RESERVE_BYTES = 512L * 1024L * 1024L
+        private const val MIN_FREE_MEMORY_BYTES = 1024L * 1024L * 1024L
+        private const val MAX_HISTORY_CHARS = 900
         @Volatile private var nativeReady = false
+        private val modelLock = Any()
 
         init {
             System.loadLibrary("jarvis_llama")
