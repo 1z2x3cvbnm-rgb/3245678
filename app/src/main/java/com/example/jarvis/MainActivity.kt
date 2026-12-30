@@ -289,6 +289,7 @@ fun JarvisScreen(
     var modelReady by remember { mutableStateOf(offlineLlm.isModelDownloaded()) }
     var modelMessage by remember { mutableStateOf("Встроенная языковая модель Тени проверяется…") }
     val installedApps = remember { GarusAppAccess.installedApps(context) }
+    GarusAppAccess.ensureDefaultPackages(context, installedApps.map { it.packageName }.toSet())
     var selectedApps by remember { mutableStateOf(GarusAppAccess.selectedPackages(context)) }
     var showAppAccessSettings by remember { mutableStateOf(false) }
     // The GGUF is bundled in the APK and copied into private storage on first launch.
@@ -731,7 +732,7 @@ fun JarvisScreen(
                 text = {
                     Column {
                         Text(
-                            "Отметь приложения, интерфейс которых Тень сможет читать и которыми сможет управлять по твоим командам. Системные ограничения и защищённые экраны остаются под контролем Android.",
+                            "По умолчанию выбраны установленные приложения, чтобы голосовое управление работало сразу после включения службы Android. Сними отметку с приложений, к которым не нужно давать доступ. Системные ограничения и защищённые экраны остаются под контролем Android.",
                             style = MaterialTheme.typography.bodySmall
                         )
                         Spacer(Modifier.height(8.dp))
