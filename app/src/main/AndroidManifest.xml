@@ -12,6 +12,8 @@
         <package android:name="com.spotify.music" />
         <package android:name="com.google.android.apps.youtube.music" />
         <package android:name="com.google.android.music" />
+        <package android:name="ru.yandex.music" />
+        <package android:name="com.vkontakte.android" />
     </queries>
     <application
         android:allowBackup="true"
