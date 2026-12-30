@@ -362,6 +362,22 @@ fun JarvisScreen(
             say(commandAnswer)
             return
         }
+        // Imperative phone-control requests must never be sent to the tiny chat model.
+        // They are either handled by the deterministic command engine or reported as unsupported.
+        val actionText = text.lowercase(Locale("ru", "RU")).trim()
+        val looksLikePhoneAction = listOf(
+            "открой ", "открыть ", "запусти ", "запустить ", "включи ", "выключи ",
+            "перейди в ", "зайди в ", "отправь ", "позвони ", "набери ",
+            "громкость", "звук ", "поставь будильник", "поставь таймер",
+            "нажми ", "кликни ", "выбери ", "прокрути ", "пролистай ",
+            "сделай скриншот", "назад", "домой"
+        ).any { actionText.startsWith(it) }
+        if (looksLikePhoneAction) {
+            val answer = "Пока не умею выполнить эту команду. Попробуйте назвать действие и приложение точнее или скажите «список приложений»."
+            lines.add(ChatLine("Тень", answer))
+            say(answer)
+            return
+        }
         val rememberPrefix = listOf("запомни ", "запомни: ", "remember ")
             .firstOrNull { text.lowercase().startsWith(it) }
         if (rememberPrefix != null) {
