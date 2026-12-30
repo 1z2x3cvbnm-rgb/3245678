@@ -43,6 +43,20 @@ class JarvisCommandEngine(private val context: Context) {
                 else "Установленные приложения: " + labels.joinToString(", ")
         }
 
+        if (containsAny(command, "уровень батареи", "сколько зарядки", "сколько процентов батареи", "состояние аккумулятора")) {
+            val battery = context.registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val level = battery?.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = battery?.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100) ?: 100
+            val percent = if (level >= 0 && scale > 0) (level * 100 / scale) else -1
+            return if (percent >= 0) "Заряд аккумулятора: $percent процентов." else "Не удалось получить уровень заряда."
+        }
+        if (containsAny(command, "который час", "сколько времени", "назови время")) {
+            return "Сейчас " + SimpleDateFormat("HH:mm", Locale("ru", "RU")).format(Date()) + "."
+        }
+        if (containsAny(command, "какая дата", "какое сегодня число", "назови дату")) {
+            return "Сегодня " + SimpleDateFormat("d MMMM yyyy года", Locale("ru", "RU")).format(Date()) + "."
+        }
+
         if (containsAny(command, "настрой управление телефоном", "включи управление телефоном",
                 "активируй управление телефоном", "разреши управлять телефоном")) {
             return launchSettings(
@@ -75,7 +89,9 @@ class JarvisCommandEngine(private val context: Context) {
             command == "музыка" || command == "музыку" || command == "плеер" ||
                 command == "открой музыку" || command == "открой плеер" ||
                 command == "запусти плеер" || command == "включи музыку" ||
-                command == "запусти музыку" || command == "воспроизведи музыку" ->
+                command == "запусти музыку" || command == "воспроизведи музыку" ||
+                command == "вруби музыку" || command == "играй музыку" ||
+                command == "включи песню" || command == "начни воспроизведение" ->
                 return controlMusic(KeyEvent.KEYCODE_MEDIA_PLAY, "Запускаю музыку.")
             containsAny(command, "продолжи музыку", "включи плеер", "продолжи воспроизведение",
                 "возобнови музыку", "играй дальше") ->
@@ -106,11 +122,11 @@ class JarvisCommandEngine(private val context: Context) {
                 manager.setStreamVolume(AudioManager.STREAM_MUSIC, (max * percent / 100f).toInt(), AudioManager.FLAG_SHOW_UI)
                 return "Установил громкость на $percent процентов."
             }
-            containsAny(command, "увеличь громкость", "громче", "звук громче", "прибавь звук") -> {
+            containsAny(command, "увеличь громкость", "громче", "звук громче", "прибавь звук", "сделай громче", "прибавь громкость") -> {
                 audio().adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
                 return "Увеличиваю громкость."
             }
-            containsAny(command, "уменьши громкость", "тише", "звук тише", "убавь звук") -> {
+            containsAny(command, "уменьши громкость", "тише", "звук тише", "убавь звук", "сделай тише", "убавь громкость") -> {
                 audio().adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
                 return "Уменьшаю громкость."
             }
@@ -176,14 +192,14 @@ class JarvisCommandEngine(private val context: Context) {
         }
 
         val appQuery = command
-            .replace(Regex("^(пожалуйста\\s+)?(открой|открыть|запусти|запустить|включи|включить|зайди в|перейди в|открывай)\\s+"), "")
+            .replace(Regex("^(пожалуйста\\s+)?(открой|открыть|запусти|запустить|включи|включить|зайди в|перейди в|открывай|покажи|отобрази|переключись в)\\s+"), "")
             .replace(Regex("^(приложение|программу)\\s+"), "")
             .trim()
         if (appQuery.isNotBlank() && (command.startsWith("открой ") || command.startsWith("запусти ") ||
                     command.startsWith("включи ") || command.startsWith("включить ") ||
                     command.startsWith("зайди в ") || command.startsWith("открывай ") ||
                     command.startsWith("открыть ") || command.startsWith("запустить ") ||
-                    command.startsWith("перейди в "))) {
+                    command.startsWith("перейди в ") || command.startsWith("покажи ") || command.startsWith("отобрази ") || command.startsWith("переключись в "))) {
             return openInstalledApp(appQuery)
         }
         return null
