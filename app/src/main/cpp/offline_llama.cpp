@@ -61,7 +61,7 @@ Java_com_example_jarvis_OfflineLlm_nativeLoad(JNIEnv * env, jobject, jstring pat
     }
 
     const unsigned int detected = std::thread::hardware_concurrency();
-    const int cpu_threads = static_cast<int>(std::max(2u, std::min(6u, detected == 0 ? 6u : detected)));
+    const int cpu_threads = static_cast<int>(std::max(2u, std::min(8u, detected == 0 ? 8u : detected)));
     llama_set_n_threads(g_context, cpu_threads, cpu_threads);
     g_vocab = llama_model_get_vocab(g_model);
     return JNI_TRUE;
@@ -149,7 +149,7 @@ Java_com_example_jarvis_OfflineLlm_nativeGenerate(JNIEnv * env, jobject, jstring
 
     std::string answer;
     int32_t position = token_count;
-    const int max_generation_tokens = deep_reasoning ? 80 : 40;
+    const int max_generation_tokens = deep_reasoning ? 80 : 48;
     for (int i = 0; i < max_generation_tokens && position < 4096; ++i) {
         llama_token token = llama_sampler_sample(sampler, g_context, -1);
         if (llama_vocab_is_eog(g_vocab, token)) break;
