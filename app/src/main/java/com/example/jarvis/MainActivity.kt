@@ -120,6 +120,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
         }
         setContent { JarvisScreen(
+            voiceController = neuralVoice,
             voiceModelReady = neuralVoiceReady.value,
             voiceModelStatus = neuralVoiceStatus.value,
             speechModelReady = speechModelReady.value,
@@ -271,6 +272,7 @@ private fun StatusPill(label: String, value: String, ready: Boolean, modifier: M
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun JarvisScreen(
+    voiceController: GarusNeuralVoice,
     voiceModelReady: Boolean,
     voiceModelStatus: String,
     speechModelReady: Boolean,
@@ -753,7 +755,7 @@ fun JarvisScreen(
         if (showSettings) {
             SettingsPanel(
                 prefs = prefs,
-                voice = remember { context.let { GarusNeuralVoice(it.applicationContext) } },
+                voice = voiceController,
                 previewVoice = { phrase -> speak(phrase) {} },
                 installedAppChoices = installedApps.map { "${it.label} · ${it.packageName}" },
                 onClose = { showSettings = false }
