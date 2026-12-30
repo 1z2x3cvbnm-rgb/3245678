@@ -156,7 +156,7 @@ class GarusNeuralVoice(private val context: Context) {
             }
             val config = GenerationConfig().apply {
                 sid = 0
-                speed = 0.96f
+                speed = 1.02f
                 phonemeCodepoints = phonemes
             }
             val audio = tts.generateWithConfig("", config)
@@ -171,19 +171,19 @@ class GarusNeuralVoice(private val context: Context) {
      */
     private fun addElectronicTone(input: FloatArray, sampleRate: Int): FloatArray {
         if (input.isEmpty() || sampleRate <= 0) return input
-        val pitchFactor = 0.96
+        val pitchFactor = 0.90
         val outputSize = (input.size / pitchFactor).toInt().coerceAtLeast(1)
         val output = FloatArray(outputSize)
-        val normalizer = tanh(1.12)
+        val normalizer = tanh(1.18)
         for (i in output.indices) {
             val source = i * pitchFactor
             val left = source.toInt().coerceIn(0, input.lastIndex)
             val right = (left + 1).coerceAtMost(input.lastIndex)
             val fraction = (source - left).toFloat()
             val shifted = input[left] * (1f - fraction) + input[right] * fraction
-            val phase = 2.0 * PI * 42.0 * i / sampleRate
-            val modulation = 1.0 + 0.012 * sin(phase)
-            output[i] = (tanh(shifted.toDouble() * modulation * 1.12) / normalizer)
+            val phase = 2.0 * PI * 55.0 * i / sampleRate
+            val modulation = 1.0 + 0.022 * sin(phase)
+            output[i] = (tanh(shifted.toDouble() * modulation * 1.18) / normalizer)
                 .toFloat().coerceIn(-1f, 1f)
         }
         return output
