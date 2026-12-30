@@ -19,10 +19,18 @@ class JarvisWakeService : Service() {
     private lateinit var speech: VoskOfflineRecognizer
     private var expectingCommand = false
     @Volatile private var stopped = false
+    private var screenOffWakeLock: android.os.PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
         createChannel()
+        // Keep the CPU awake while the user has explicitly enabled always-listening mode.
+        // This allows wake-word recognition to continue with the display off/locked.
+        val powerManager = getSystemService(POWER_SERVICE) as android.os.PowerManager
+        screenOffWakeLock = powerManager.newWakeLock(
+            android.os.PowerManager.PARTIAL_WAKE_LOCK,
+            "TenAssistant:WakeWordRecognition"
+        ).apply { setReferenceCounted(false); acquire() }
         startForeground(NOTIFICATION_ID, buildNotification("Ожидаю слово «Тень»"))
         speech = VoskOfflineRecognizer(applicationContext)
         speech.start(
@@ -153,6 +161,8 @@ class JarvisWakeService : Service() {
     override fun onDestroy() {
         stopped = true
         if (::speech.isInitialized) speech.stop()
+        runCatching { screenOffWakeLock?.let { if (it.isHeld) it.release() } }
+        screenOffWakeLock = null
         super.onDestroy()
     }
 
