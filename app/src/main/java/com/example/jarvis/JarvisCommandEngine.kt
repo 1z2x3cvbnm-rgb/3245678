@@ -22,7 +22,11 @@ class JarvisCommandEngine(private val context: Context) {
     private val planner by lazy { JarvisTaskScheduler(context) }
 
     fun execute(raw: String): String? {
+        // Strip the wake word here as a second line of defence: ASR may leave it in the command.
         val command = normalize(raw)
+            .replace(Regex("^(тень|тени|тэн|тен)\\s+"), "")
+            .replace(Regex("^(пожалуйста|эй)\\s+"), "")
+            .trim()
         if (command.isBlank()) return null
 
         if (containsAny(command, "настрой управление телефоном", "включи управление телефоном",
@@ -54,11 +58,13 @@ class JarvisCommandEngine(private val context: Context) {
                 command.startsWith("поставь задачу") || command.startsWith("создай задачу") -> {
                 return createReminder(raw, command)
             }
-            command == "музыка" || command == "открой музыку" || command == "открой плеер" ||
-                command == "запусти плеер" ->
-                return openMusicApp()
-            containsAny(command, "включи музыку", "запусти музыку", "продолжи музыку", "воспроизведи музыку",
-                "включи плеер", "продолжи воспроизведение") ->
+            command == "музыка" || command == "музыку" || command == "плеер" ||
+                command == "открой музыку" || command == "открой плеер" ||
+                command == "запусти плеер" || command == "включи музыку" ||
+                command == "запусти музыку" || command == "воспроизведи музыку" ->
+                return openMusicApp(startPlayback = true)
+            containsAny(command, "продолжи музыку", "включи плеер", "продолжи воспроизведение",
+                "возобнови музыку", "играй дальше") ->
                 return controlMusic(KeyEvent.KEYCODE_MEDIA_PLAY, "Отправляю команду воспроизведения.")
             containsAny(command, "пауза музыки", "поставь музыку на паузу", "останови музыку") ->
                 return controlMusic(KeyEvent.KEYCODE_MEDIA_PAUSE, "Ставлю воспроизведение на паузу.")
@@ -217,7 +223,7 @@ class JarvisCommandEngine(private val context: Context) {
         }
     }
 
-    private fun openMusicApp(): String {
+    private fun openMusicApp(startPlayback: Boolean = false): String {
         val pm = context.packageManager
         val candidates = listOf(
             "ru.yandex.music",
@@ -231,10 +237,28 @@ class JarvisCommandEngine(private val context: Context) {
             if (intent != null) {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(intent)
-                return "Открываю музыкальное приложение."
+                if (startPlayback) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                        runCatching {
+                            val manager = audio()
+                            manager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY))
+                            manager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY))
+                        }
+                    }, 900L)
+                }
+                return if (startPlayback) "Открываю музыкальное приложение и запускаю воспроизведение."
+                    else "Открываю музыкальное приложение."
             }
         }
-        return "Не нашёл Spotify или YouTube Music. Скажите «открой музыку» или установите музыкальное приложение."
+        // Let Android choose the user's default player rather than assuming a brand.
+        val generic = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            context.startActivity(generic)
+            "Открываю музыкальное приложение."
+        } catch (_: Exception) {
+            "Не нашёл музыкальное приложение. Установите плеер или назначьте приложение для музыки."
+        }
     }
 
     private fun openInstalledApp(query: String): String {
