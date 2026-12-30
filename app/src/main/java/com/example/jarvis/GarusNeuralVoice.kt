@@ -18,6 +18,7 @@ import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.PI
 import kotlin.math.sin
@@ -31,12 +32,52 @@ class GarusNeuralVoice(private val context: Context) {
     private val root = File(context.filesDir, "garus-neural-voice")
     private val archive = File(context.cacheDir, BUNDLED_ARCHIVE)
     @Volatile private var engine: OfflineTts? = null
-    @Volatile private var pitchFactor = context.getSharedPreferences("jarvis_memory", 0).getFloat("voice_pitch", 0.82f).coerceIn(0.72f, 1.0f)
-    @Volatile private var roughness = context.getSharedPreferences("jarvis_memory", 0).getFloat("voice_roughness", 1.38f).coerceIn(1.0f, 1.8f)
+    private val voicePrefs = context.getSharedPreferences("jarvis_memory", 0)
+    @Volatile private var pitchFactor = voicePrefs.getFloat("voice_pitch", 0.82f).coerceIn(0.70f, 1.25f)
+    @Volatile private var speedFactor = voicePrefs.getFloat("voice_speed", 1.0f).coerceIn(0.75f, 1.35f)
+    @Volatile private var roughness = voicePrefs.getFloat("voice_roughness", 1.20f).coerceIn(0.8f, 1.8f)
+    @Volatile private var electronic = voicePrefs.getFloat("voice_electronic", 0.45f).coerceIn(0f, 1f)
+    @Volatile private var modulation = voicePrefs.getFloat("voice_modulation", 0.04f).coerceIn(0f, 0.12f)
 
-    fun setVoiceProfile(pitch: Float, texture: Float) {
-        pitchFactor = pitch.coerceIn(0.72f, 1.0f)
-        roughness = texture.coerceIn(1.0f, 1.8f)
+    fun setVoiceProfile(pitch: Float, speed: Float, texture: Float, electronicAmount: Float, modulationAmount: Float) {
+        pitchFactor = pitch.coerceIn(0.70f, 1.25f)
+        speedFactor = speed.coerceIn(0.75f, 1.35f)
+        roughness = texture.coerceIn(0.8f, 1.8f)
+        electronic = electronicAmount.coerceIn(0f, 1f)
+        modulation = modulationAmount.coerceIn(0f, 0.12f)
+    }
+
+    private fun normalizeRussianPronunciation(text: String): String {
+        val replacements = mapOf(
+            "еще" to "ещё", "ее" to "её", "моё" to "моё", "твой" to "твой",
+            "черный" to "чёрный", "черная" to "чёрная", "черное" to "чёрное",
+            "желтый" to "жёлтый", "желтая" to "жёлтая", "желтое" to "жёлтое",
+            "теплый" to "тёплый", "теплая" to "тёплая", "теплое" to "тёплое",
+            "пришел" to "пришёл", "пришла" to "пришла", "ушел" to "ушёл",
+            "пошел" to "пошёл", "нашел" to "нашёл", "вошел" to "вошёл",
+            "идет" to "идёт", "ведет" to "ведёт", "дает" to "даёт",
+            "живет" to "живёт", "берет" to "берёт", "несет" to "несёт",
+            "растет" to "растёт", "течет" to "течёт", "печет" to "печёт",
+            "поет" to "поёт", "зовет" to "зовёт", "везет" to "везёт",
+            "трех" to "трёх", "четырех" to "четырёх"
+        )
+        var result = text
+        for ((plain, stressedSpelling) in replacements) {
+            result = result.replace(Regex("(?iu)(?<![\\p{L}])" + Regex.escape(plain) + "(?![\\p{L}])")) { match ->
+                val replacement = if (match.value.firstOrNull()?.isUpperCase() == true)
+                    stressedSpelling.replaceFirstChar { it.uppercase(Locale("ru", "RU")) }
+                else stressedSpelling
+                replacement
+            }
+        }
+        val custom = runCatching { org.json.JSONObject(voicePrefs.getString("voice_pronunciations", "{}")) }.getOrNull()
+        if (custom != null) custom.keys().forEach { key ->
+            val value = custom.optString(key)
+            if (key.isNotBlank() && value.isNotBlank()) {
+                result = result.replace(Regex("(?iu)(?<![\\p{L}])" + Regex.escape(key) + "(?![\\p{L}])"), value)
+            }
+        }
+        return result
     }
     private fun locateVoiceFiles(): Pair<File, File>? {
         if (!root.exists()) return null
@@ -154,7 +195,7 @@ class GarusNeuralVoice(private val context: Context) {
         val tts = engine ?: throw IllegalStateException("Нейросетевой голос ещё не загружен.")
         val parts = text.split(Regex("(?<=[.!?…])\\s+")).filter { it.isNotBlank() }
         for (part in parts) {
-            val result = piperPhonemizeText(part, tts.getLang().ifBlank { "ru" })
+            val result = piperPhonemizeText(normalizeRussianPronunciation(part), tts.getLang().ifBlank { "ru" })
                 ?: throw IllegalStateException("Не удалось подготовить русскую речь.")
             val phonemes = try {
                 Array(result.numSentences) { index -> result.getPhonemes(index) }
@@ -178,19 +219,26 @@ class GarusNeuralVoice(private val context: Context) {
     private fun addElectronicTone(input: FloatArray, sampleRate: Int): FloatArray {
         if (input.isEmpty() || sampleRate <= 0) return input
         val pitch = pitchFactor.toDouble()
+        val speed = speedFactor.toDouble()
         val texture = roughness.toDouble()
-        val outputSize = (input.size / pitch).toInt().coerceAtLeast(1)
+        val electronicMix = electronic.toDouble()
+        val modDepth = modulation.toDouble()
+        val step = pitch * speed
+        val outputSize = (input.size / step).toInt().coerceAtLeast(1)
         val output = FloatArray(outputSize)
-        val normalizer = tanh(texture)
+        val normalizer = tanh(texture).coerceAtLeast(0.01)
         for (i in output.indices) {
-            val source = i * pitch
+            val source = i * step
             val left = source.toInt().coerceIn(0, input.lastIndex)
             val right = (left + 1).coerceAtMost(input.lastIndex)
             val fraction = (source - left).toFloat()
             val shifted = input[left] * (1f - fraction) + input[right] * fraction
             val phase = 2.0 * PI * 48.0 * i / sampleRate
-            val modulation = 1.0 + 0.032 * sin(phase)
-            output[i] = (tanh(shifted.toDouble() * modulation * texture) / normalizer)
+            val ring = sin(phase)
+            val modulated = shifted.toDouble() * (1.0 + modDepth * ring)
+            val saturated = tanh(modulated * texture) / normalizer
+            val metallic = (0.78 * saturated + 0.22 * ring * kotlin.math.abs(saturated))
+            output[i] = (saturated * (1.0 - electronicMix) + metallic * electronicMix)
                 .toFloat().coerceIn(-1f, 1f)
         }
         return output
