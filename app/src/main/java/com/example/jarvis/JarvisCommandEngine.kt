@@ -29,6 +29,20 @@ class JarvisCommandEngine(private val context: Context) {
             .trim()
         if (command.isBlank()) return null
 
+        if (containsAny(command, "список приложений", "покажи приложения", "какие приложения установлены")) {
+            val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val apps = if (Build.VERSION.SDK_INT >= 33) {
+                context.packageManager.queryIntentActivities(launcher, android.content.pm.PackageManager.ResolveInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.queryIntentActivities(launcher, 0)
+            }
+            val labels = apps.map { it.loadLabel(context.packageManager).toString() }
+                .distinct().sorted().take(80)
+            return if (labels.isEmpty()) "Не удалось получить список приложений."
+                else "Установленные приложения: " + labels.joinToString(", ")
+        }
+
         if (containsAny(command, "настрой управление телефоном", "включи управление телефоном",
                 "активируй управление телефоном", "разреши управлять телефоном")) {
             return launchSettings(
@@ -72,8 +86,20 @@ class JarvisCommandEngine(private val context: Context) {
                 return controlMusic(KeyEvent.KEYCODE_MEDIA_NEXT, "Переключаю на следующий трек.")
             containsAny(command, "предыдущий трек", "предыдущая песня") ->
                 return controlMusic(KeyEvent.KEYCODE_MEDIA_PREVIOUS, "Возвращаю предыдущий трек.")
-            Regex("(?:громкость|звук)\\s+(?:на\\s*)?(\\d{1,3})\\s*(?:процент(?:ов|а)?|%)").find(command) != null -> {
-                val percent = Regex("(?:громкость|звук)\\s+(?:на\\s*)?(\\d{1,3})\\s*(?:процент(?:ов|а)?|%)")
+            command.contains("громкость максимум") || command.contains("громкость на максимум") ||
+                command.contains("звук на максимум") || command.contains("громкость сто") ||
+                command.contains("громкость на сто") || command.contains("звук сто") -> {
+                val manager = audio()
+                manager.setStreamVolume(AudioManager.STREAM_MUSIC, manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC), AudioManager.FLAG_SHOW_UI)
+                return "Громкость установлена на максимум."
+            }
+            command.contains("громкость минимум") || command.contains("громкость на минимум") ||
+                command.contains("звук на минимум") || command.contains("громкость ноль") -> {
+                audio().setStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI)
+                return "Звук мультимедиа выключен."
+            }
+            Regex("(?:громкость|звук)\\s+(?:на\\s*)?(\\d{1,3})(?:\\s*(?:процент(?:ов|а)?|%))?").find(command) != null -> {
+                val percent = Regex("(?:громкость|звук)\\s+(?:на\\s*)?(\\d{1,3})(?:\\s*(?:процент(?:ов|а)?|%))?")
                     .find(command)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(0, 100) ?: 50
                 val manager = audio()
                 val max = manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
@@ -200,65 +226,50 @@ class JarvisCommandEngine(private val context: Context) {
         }
     }
 
+    private fun sendMediaKey(keyCode: Int) {
+        val manager = audio()
+        manager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+        manager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+    }
+
     private fun controlMusic(keyCode: Int, message: String): String {
         return try {
             val manager = audio()
             if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY && !manager.isMusicActive) {
                 val opened = openMusicApp()
+                if (opened.startsWith("Не нашёл")) return opened
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                    runCatching {
-                        manager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
-                        manager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
-                    }
-                }, 700L)
-                if (opened.startsWith("Не нашёл")) opened
-                else "Открываю музыкальное приложение и отправляю команду воспроизведения."
+                    runCatching { sendMediaKey(keyCode) }
+                }, 1200L)
+                "Открыл музыкальный плеер и отправил команду воспроизведения."
             } else {
-                manager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
-                manager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+                sendMediaKey(keyCode)
                 message
             }
         } catch (_: Exception) {
-            openMusicApp()
+            "Не удалось управлять воспроизведением. Проверьте, что музыкальный плеер запущен."
         }
     }
 
-    private fun openMusicApp(startPlayback: Boolean = false): String {
+    private fun openMusicApp(): String {
+        // Never use VK as a generic music fallback: it was being opened unexpectedly.
+        // Only launch apps that are explicitly music players.
         val pm = context.packageManager
         val candidates = listOf(
             "ru.yandex.music",
             "com.google.android.apps.youtube.music",
             "com.spotify.music",
-            "com.google.android.music",
-            "com.vkontakte.android"
+            "com.google.android.music"
         )
         for (packageName in candidates) {
-            val intent = pm.getLaunchIntentForPackage(packageName)
-            if (intent != null) {
+            val intent = pm.getLaunchIntentForPackage(packageName) ?: continue
+            return try {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(intent)
-                if (startPlayback) {
-                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                        runCatching {
-                            val manager = audio()
-                            manager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY))
-                            manager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY))
-                        }
-                    }, 900L)
-                }
-                return if (startPlayback) "Открываю музыкальное приложение и запускаю воспроизведение."
-                    else "Открываю музыкальное приложение."
-            }
+                "Открываю музыкальный плеер."
+            } catch (_: Exception) { continue }
         }
-        // Let Android choose the user's default player rather than assuming a brand.
-        val generic = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return try {
-            context.startActivity(generic)
-            "Открываю музыкальное приложение."
-        } catch (_: Exception) {
-            "Не нашёл музыкальное приложение. Установите плеер или назначьте приложение для музыки."
-        }
+        return "Не нашёл отдельный музыкальный плеер. Установите Яндекс Музыку, YouTube Music или Spotify. VK автоматически открывать не буду."
     }
 
     private fun openInstalledApp(query: String): String {
@@ -269,6 +280,16 @@ class JarvisCommandEngine(private val context: Context) {
             .trim()
 
         val aliases = mapOf(
+            "мобайл лэджендс" to "com.mobile.legends",
+            "мобайл легендс" to "com.mobile.legends",
+            "мобиль лэджендс" to "com.mobile.legends",
+            "мобильные легенды" to "com.mobile.legends",
+            "mobile legends" to "com.mobile.legends",
+            "галерея" to "com.google.android.apps.photos",
+            "фото" to "com.google.android.apps.photos",
+            "камера" to "com.android.camera",
+            "калькулятор" to "com.google.android.calculator",
+            "файлы" to "com.google.android.documentsui",
             "ютуб" to "com.google.android.youtube",
             "youtube" to "com.google.android.youtube",
             "ютуб музыка" to "com.google.android.apps.youtube.music",
@@ -299,7 +320,8 @@ class JarvisCommandEngine(private val context: Context) {
             "спотифай" to "com.spotify.music",
             "яндекс музыка" to "ru.yandex.music",
             "yandex music" to "ru.yandex.music",
-            "музыка" to "ru.yandex.music"
+            "музыка" to "ru.yandex.music",
+            "яндекс" to "ru.yandex.music"
         )
 
         val targetPackage = aliases[wanted]
