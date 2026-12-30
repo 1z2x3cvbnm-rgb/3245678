@@ -54,7 +54,11 @@ class JarvisCommandEngine(private val context: Context) {
                 command.startsWith("поставь задачу") || command.startsWith("создай задачу") -> {
                 return createReminder(raw, command)
             }
-            containsAny(command, "включи музыку", "запусти музыку", "продолжи музыку", "воспроизведи музыку") ->
+            command == "музыка" || command == "открой музыку" || command == "открой плеер" ||
+                command == "запусти плеер" ->
+                return openMusicApp()
+            containsAny(command, "включи музыку", "запусти музыку", "продолжи музыку", "воспроизведи музыку",
+                "включи плеер", "продолжи воспроизведение") ->
                 return controlMusic(KeyEvent.KEYCODE_MEDIA_PLAY, "Отправляю команду воспроизведения.")
             containsAny(command, "пауза музыки", "поставь музыку на паузу", "останови музыку") ->
                 return controlMusic(KeyEvent.KEYCODE_MEDIA_PAUSE, "Ставлю воспроизведение на паузу.")
@@ -203,7 +207,13 @@ class JarvisCommandEngine(private val context: Context) {
 
     private fun openMusicApp(): String {
         val pm = context.packageManager
-        val candidates = listOf("com.spotify.music", "com.google.android.apps.youtube.music", "com.google.android.music")
+        val candidates = listOf(
+            "ru.yandex.music",
+            "com.google.android.apps.youtube.music",
+            "com.spotify.music",
+            "com.google.android.music",
+            "com.vkontakte.android"
+        )
         for (packageName in candidates) {
             val intent = pm.getLaunchIntentForPackage(packageName)
             if (intent != null) {
@@ -250,7 +260,10 @@ class JarvisCommandEngine(private val context: Context) {
             "гугл карты" to "com.google.android.apps.maps",
             "google maps" to "com.google.android.apps.maps",
             "spotify" to "com.spotify.music",
-            "спотифай" to "com.spotify.music"
+            "спотифай" to "com.spotify.music",
+            "яндекс музыка" to "ru.yandex.music",
+            "yandex music" to "ru.yandex.music",
+            "музыка" to "ru.yandex.music"
         )
 
         val targetPackage = aliases[wanted]
