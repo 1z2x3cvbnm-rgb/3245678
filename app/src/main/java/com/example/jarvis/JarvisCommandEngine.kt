@@ -76,7 +76,7 @@ class JarvisCommandEngine(private val context: Context) {
                 command == "открой музыку" || command == "открой плеер" ||
                 command == "запусти плеер" || command == "включи музыку" ||
                 command == "запусти музыку" || command == "воспроизведи музыку" ->
-                return openMusicApp(startPlayback = true)
+                return controlMusic(KeyEvent.KEYCODE_MEDIA_PLAY, "Запускаю музыку.")
             containsAny(command, "продолжи музыку", "включи плеер", "продолжи воспроизведение",
                 "возобнови музыку", "играй дальше") ->
                 return controlMusic(KeyEvent.KEYCODE_MEDIA_PLAY, "Отправляю команду воспроизведения.")
