@@ -278,7 +278,7 @@ class JarvisCommandEngine(private val context: Context) {
     private fun controlMedia(keyCode: Int, message: String, kind: String? = null): String {
         return try {
             val manager = audio()
-            if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY && !manager.isMusicActive) {
+            if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY && (kind == "video" || !manager.isMusicActive)) {
                 val opened = openPreferredPlayer(kind ?: "audio")
                 if (!opened.startsWith("Открываю")) return opened
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
