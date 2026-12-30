@@ -197,9 +197,21 @@ class JarvisCommandEngine(private val context: Context) {
     private fun controlMusic(keyCode: Int, message: String): String {
         return try {
             val manager = audio()
-            manager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
-            manager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
-            message
+            if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY && !manager.isMusicActive) {
+                val opened = openMusicApp()
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    runCatching {
+                        manager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+                        manager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+                    }
+                }, 700L)
+                if (opened.startsWith("Не нашёл")) opened
+                else "Открываю музыкальное приложение и отправляю команду воспроизведения."
+            } else {
+                manager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+                manager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+                message
+            }
         } catch (_: Exception) {
             openMusicApp()
         }
