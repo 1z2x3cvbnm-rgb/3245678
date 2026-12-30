@@ -867,8 +867,15 @@ private fun SettingsPanel(
     installedAppChoices: List<String>,
     onClose: () -> Unit
 ) {
-    var pitch by remember { mutableFloatStateOf(prefs.getFloat("voice_pitch", 0.82f).coerceIn(0.72f, 1.0f)) }
-    var roughness by remember { mutableFloatStateOf(prefs.getFloat("voice_roughness", 1.38f).coerceIn(1.0f, 1.8f)) }
+    var pitch by remember { mutableFloatStateOf(prefs.getFloat("voice_pitch", 0.82f).coerceIn(0.70f, 1.25f)) }
+    var speed by remember { mutableFloatStateOf(prefs.getFloat("voice_speed", 1.0f).coerceIn(0.75f, 1.35f)) }
+    var roughness by remember { mutableFloatStateOf(prefs.getFloat("voice_roughness", 1.20f).coerceIn(0.8f, 1.8f)) }
+    var electronic by remember { mutableFloatStateOf(prefs.getFloat("voice_electronic", 0.45f).coerceIn(0f, 1f)) }
+    var modulation by remember { mutableFloatStateOf(prefs.getFloat("voice_modulation", 0.04f).coerceIn(0f, 0.12f)) }
+    var audioPlayer by remember { mutableStateOf(prefs.getString("default_audio_player", "").orEmpty()) }
+    var videoPlayer by remember { mutableStateOf(prefs.getString("default_video_player", "").orEmpty()) }
+    var audioMenu by remember { mutableStateOf(false) }
+    var videoMenu by remember { mutableStateOf(false) }
     val commandAliases = remember {
         mutableStateListOf<EditableAlias>().apply {
             val saved = runCatching { org.json.JSONArray(prefs.getString("custom_command_aliases", "[]")) }.getOrNull()
@@ -924,22 +931,85 @@ private fun SettingsPanel(
                 }
                 HorizontalDivider(color = Color(0xFF28506B))
                 Text("ГОЛОС", color = Color(0xFF71D5FF), style = MaterialTheme.typography.titleMedium)
-                Text("Высота тембра", color = Color.White)
-                Text(if (pitch < 0.82f) "Низкий и глубокий" else if (pitch < 0.93f) "Низкий" else "Естественный", color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
+                Text("Высота / глубина голоса · ${String.format(Locale.US, "%.2f", pitch)}", color = Color.White)
                 Slider(value = pitch, onValueChange = {
                     pitch = it
-                    voice.setVoiceProfile(pitch, roughness)
+                    voice.setVoiceProfile(pitch, speed, roughness, electronic, modulation)
                     prefs.edit().putFloat("voice_pitch", pitch).apply()
-                }, valueRange = 0.72f..1.0f)
-                Text("Грубость / насыщенность", color = Color.White)
-                Text(String.format(Locale.US, "%.2f", roughness), color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
+                }, valueRange = 0.70f..1.25f)
+                Text("Скорость речи · ${String.format(Locale.US, "%.2f", speed)}", color = Color.White)
+                Slider(value = speed, onValueChange = {
+                    speed = it
+                    voice.setVoiceProfile(pitch, speed, roughness, electronic, modulation)
+                    prefs.edit().putFloat("voice_speed", speed).apply()
+                }, valueRange = 0.75f..1.35f)
+                Text("Грубость / насыщенность · ${String.format(Locale.US, "%.2f", roughness)}", color = Color.White)
                 Slider(value = roughness, onValueChange = {
                     roughness = it
-                    voice.setVoiceProfile(pitch, roughness)
+                    voice.setVoiceProfile(pitch, speed, roughness, electronic, modulation)
                     prefs.edit().putFloat("voice_roughness", roughness).apply()
-                }, valueRange = 1.0f..1.8f)
-                OutlinedButton(onClick = { voice.setVoiceProfile(pitch, roughness); previewVoice("Проверка голоса. Я Тень. Настройки тембра сохранены.") }) {
-                    Text("Прослушать голос")
+                }, valueRange = 0.8f..1.8f)
+                Text("Электронный эффект · ${String.format(Locale.US, "%.0f%%", electronic * 100f)}", color = Color.White)
+                Slider(value = electronic, onValueChange = {
+                    electronic = it
+                    voice.setVoiceProfile(pitch, speed, roughness, electronic, modulation)
+                    prefs.edit().putFloat("voice_electronic", electronic).apply()
+                }, valueRange = 0f..1f)
+                Text("Модуляция голоса · ${String.format(Locale.US, "%.0f%%", modulation * 100f)}", color = Color.White)
+                Slider(value = modulation, onValueChange = {
+                    modulation = it
+                    voice.setVoiceProfile(pitch, speed, roughness, electronic, modulation)
+                    prefs.edit().putFloat("voice_modulation", modulation).apply()
+                }, valueRange = 0f..0.12f)
+                OutlinedButton(onClick = {
+                    voice.setVoiceProfile(pitch, speed, roughness, electronic, modulation)
+                    previewVoice("Проверка голоса. Я Тень. Сейчас вы слышите выбранные параметры моего голоса.")
+                }) { Text("Прослушать голос") }
+
+                HorizontalDivider(color = Color(0xFF28506B))
+                Text("ОСНОВНЫЕ МЕДИАПЛЕЕРЫ", color = Color(0xFF71D5FF), style = MaterialTheme.typography.titleMedium)
+                Text("Команды управления передаются активному медиаплееру Android. Если воспроизведение не запущено, Тень откроет выбранное приложение.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                Text("Основной аудиоплеер", color = Color.White)
+                Box {
+                    OutlinedButton(onClick = { audioMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(installedAppChoices.firstOrNull { it.substringAfter(" · ", "") == audioPlayer }
+                            ?: if (audioPlayer.isBlank()) "Автоматический выбор" else audioPlayer)
+                    }
+                    DropdownMenu(expanded = audioMenu, onDismissRequest = { audioMenu = false }) {
+                        DropdownMenuItem(text = { Text("Автоматический выбор") }, onClick = {
+                            audioPlayer = ""
+                            prefs.edit().remove("default_audio_player").apply()
+                            audioMenu = false
+                        })
+                        installedAppChoices.forEach { choice ->
+                            DropdownMenuItem(text = { Text(choice) }, onClick = {
+                                audioPlayer = choice.substringAfter(" · ", choice)
+                                prefs.edit().putString("default_audio_player", audioPlayer).apply()
+                                audioMenu = false
+                            })
+                        }
+                    }
+                }
+                Text("Основной видеоплеер", color = Color.White)
+                Box {
+                    OutlinedButton(onClick = { videoMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(installedAppChoices.firstOrNull { it.substringAfter(" · ", "") == videoPlayer }
+                            ?: if (videoPlayer.isBlank()) "Автоматический выбор" else videoPlayer)
+                    }
+                    DropdownMenu(expanded = videoMenu, onDismissRequest = { videoMenu = false }) {
+                        DropdownMenuItem(text = { Text("Автоматический выбор") }, onClick = {
+                            videoPlayer = ""
+                            prefs.edit().remove("default_video_player").apply()
+                            videoMenu = false
+                        })
+                        installedAppChoices.forEach { choice ->
+                            DropdownMenuItem(text = { Text(choice) }, onClick = {
+                                videoPlayer = choice.substringAfter(" · ", choice)
+                                prefs.edit().putString("default_video_player", videoPlayer).apply()
+                                videoMenu = false
+                            })
+                        }
+                    }
                 }
 
                 HorizontalDivider(color = Color(0xFF28506B))
