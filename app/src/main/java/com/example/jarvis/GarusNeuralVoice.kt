@@ -31,6 +31,13 @@ class GarusNeuralVoice(private val context: Context) {
     private val root = File(context.filesDir, "garus-neural-voice")
     private val archive = File(context.cacheDir, BUNDLED_ARCHIVE)
     @Volatile private var engine: OfflineTts? = null
+    @Volatile private var pitchFactor = context.getSharedPreferences("jarvis_memory", 0).getFloat("voice_pitch", 0.82f).coerceIn(0.72f, 1.0f)
+    @Volatile private var roughness = context.getSharedPreferences("jarvis_memory", 0).getFloat("voice_roughness", 1.38f).coerceIn(1.0f, 1.8f)
+
+    fun setVoiceProfile(pitch: Float, texture: Float) {
+        pitchFactor = pitch.coerceIn(0.72f, 1.0f)
+        roughness = texture.coerceIn(1.0f, 1.8f)
+    }
     private fun locateVoiceFiles(): Pair<File, File>? {
         if (!root.exists()) return null
         val model = root.walkTopDown().firstOrNull {
@@ -170,19 +177,20 @@ class GarusNeuralVoice(private val context: Context) {
      */
     private fun addElectronicTone(input: FloatArray, sampleRate: Int): FloatArray {
         if (input.isEmpty() || sampleRate <= 0) return input
-        val pitchFactor = 0.82
-        val outputSize = (input.size / pitchFactor).toInt().coerceAtLeast(1)
+        val pitch = pitchFactor.toDouble()
+        val texture = roughness.toDouble()
+        val outputSize = (input.size / pitch).toInt().coerceAtLeast(1)
         val output = FloatArray(outputSize)
-        val normalizer = tanh(1.38)
+        val normalizer = tanh(texture)
         for (i in output.indices) {
-            val source = i * pitchFactor
+            val source = i * pitch
             val left = source.toInt().coerceIn(0, input.lastIndex)
             val right = (left + 1).coerceAtMost(input.lastIndex)
             val fraction = (source - left).toFloat()
             val shifted = input[left] * (1f - fraction) + input[right] * fraction
             val phase = 2.0 * PI * 48.0 * i / sampleRate
             val modulation = 1.0 + 0.032 * sin(phase)
-            output[i] = (tanh(shifted.toDouble() * modulation * 1.38) / normalizer)
+            output[i] = (tanh(shifted.toDouble() * modulation * texture) / normalizer)
                 .toFloat().coerceIn(-1f, 1f)
         }
         return output
