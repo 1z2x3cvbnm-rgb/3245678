@@ -29,6 +29,20 @@ class JarvisCommandEngine(private val context: Context) {
             .trim()
         if (command.isBlank()) return null
 
+        // User-defined voice phrases are resolved before built-in commands and the chat model.
+        runCatching {
+            val custom = org.json.JSONArray(context.getSharedPreferences("jarvis_memory", 0)
+                .getString("custom_command_aliases", "[]"))
+            for (i in 0 until custom.length()) {
+                val item = custom.optJSONObject(i) ?: continue
+                val phrase = normalize(item.optString("phrase"))
+                val target = item.optString("target").trim()
+                if (phrase.isNotBlank() && phrase == command && target.isNotBlank()) {
+                    return openInstalledApp(target)
+                }
+            }
+        }
+
         if (containsAny(command, "список приложений", "покажи приложения", "какие приложения установлены")) {
             val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             val apps = if (Build.VERSION.SDK_INT >= 33) {
@@ -343,7 +357,32 @@ class JarvisCommandEngine(private val context: Context) {
             "yandex music" to "ru.yandex.music",
             "музыка" to "ru.yandex.music",
             "яндекс" to "ru.yandex.music"
-        )
+        ).toMutableMap()
+        runCatching {
+            val customAliases = org.json.JSONObject(context.getSharedPreferences("jarvis_memory", 0)
+                .getString("custom_app_aliases", "{}"))
+            customAliases.keys().forEach { key ->
+                val alias = normalize(key)
+                val packageOrName = customAliases.optString(key).trim()
+                if (alias.isNotBlank() && packageOrName.isNotBlank()) {
+                    val directIntent = pm.getLaunchIntentForPackage(packageOrName)
+                    if (directIntent != null) aliases[alias] = packageOrName
+                    else {
+                        val installed = pm.getInstalledApplications(0).firstOrNull {
+                            normalize(pm.getApplicationLabel(it).toString()) == normalize(packageOrName)
+                        }
+                        if (installed != null) aliases[alias] = installed.packageName
+                    }
+                }
+            }
+        }
+
+        val directPackage = pm.getLaunchIntentForPackage(wanted)
+        if (directPackage != null) {
+            directPackage.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(directPackage)
+            return "Открываю приложение."
+        }
 
         val packageCandidates = when (wanted) {
             "галерея", "галерею", "фото", "фотографии" -> listOf(
