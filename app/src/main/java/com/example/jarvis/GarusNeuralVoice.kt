@@ -183,7 +183,7 @@ class GarusNeuralVoice(private val context: Context) {
             val shifted = input[left] * (1f - fraction) + input[right] * fraction
             val phase = 2.0 * PI * 42.0 * i / sampleRate
             val modulation = 1.0 + 0.012 * sin(phase)
-            output[i] = (tanh((shifted * modulation * 1.12).toDouble()) / normalizer)
+            output[i] = (tanh(shifted.toDouble() * modulation * 1.12) / normalizer)
                 .toFloat().coerceIn(-1f, 1f)
         }
         return output
